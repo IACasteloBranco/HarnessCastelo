@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'">
   <title>Governança de IA</title>
-  <link rel="stylesheet" href="./portal.css?v=20261130-overview-compact">
+  <link rel="stylesheet" href="./portal.css?v=20261204-collaborator-export">
   <script defer src="./markdown-it.min.js?v=20261116-markdown"></script>
-  <script defer src="./app.js?v=20261127-overview-archive"></script>
+  <script defer src="./app.js?v=20261204-collaborator-export-unarchive"></script>
 </head>
 <body>
   <header>
@@ -36,39 +36,17 @@
       </div>
       <nav class="portal-nav" aria-label="Seções da governança">
         <button type="button" id="nav-overview" data-page-target="overview" aria-current="page">Visão geral</button>
+        <button type="button" id="nav-interactions" data-page-target="interactions">Interações</button>
         <button type="button" id="nav-health" data-page-target="health">Saúde da extensão</button>
         <button type="button" id="nav-policies" data-page-target="policies">Políticas de IA</button>
       </nav>
       <div id="page-overview" class="portal-page" data-page="overview">
-      <div class="overview-heading"><div><p class="overview-kicker">Governança · operação</p><h2>Visão geral</h2><p>Acompanhe o uso da plataforma e consulte interações no período selecionado.</p></div><span class="overview-period">Indicadores acompanham as datas selecionadas</span></div>
+      <div class="overview-heading"><div><p class="overview-kicker">Governança · operação</p><h2>Visão geral</h2><p>Acompanhe o uso da plataforma e as métricas de captura.</p></div></div>
       <section class="analytics-overview" aria-labelledby="summary-title"><div><p class="overview-kicker">Panorama do período</p><h3 id="summary-title">Atividade registrada</h3><p id="summary">Interações e respostas no período selecionado.</p></div><div class="overview-totals"><div><span>Interações</span><strong id="summary-interactions">—</strong></div><div><span>Respostas</span><strong id="summary-responses">—</strong></div></div></section>
       <div class="overview-layout">
-      <section class="analytics-interactions" aria-labelledby="interactions-title">
-        <h3 id="interactions-title">Interações</h3>
-        <form id="search-form">
-          <label>Departamento <select id="department-code"><option value="">Todos</option></select></label>
-          <label>Código do colaborador <input id="employee-id" maxlength="128"></label>
-          <label>Plataforma <select id="platform"><option value="">Todas</option><option value="chatgpt_web">ChatGPT</option><option value="claude_web">Claude</option></select></label>
-          <label>De (UTC) <input id="from-date" type="datetime-local"></label>
-          <label>Até (UTC) <input id="to-date" type="datetime-local"></label>
-          <button>Buscar</button>
-        </form>
-        <p id="interaction-count"></p><ul id="interactions"></ul>
-        <h4>Conteúdo da interação selecionada</h4><div id="detail" class="interaction-detail" aria-live="polite"></div>
-      </section>
       <section class="analytics-departments" aria-labelledby="departments-title"><h3 id="departments-title">Departamentos</h3><ul id="departments"></ul></section>
       </div>
       <div class="governance-tools">
-      <section aria-labelledby="investigations-title">
-        <h3 id="investigations-title">Acesso a interações</h3>
-        <p>Selecione o colaborador e solicite o acesso pelo botão. A liberação é automática por uma hora e fica registrada para auditoria. Depois, clique em “Ver detalhe” na interação para consultar o prompt e as respostas.</p>
-        <form id="investigation-form">
-          <label>Código do colaborador <input id="investigation-employee-code" required maxlength="128"></label>
-          <button>Solicitar acesso ao conteúdo</button>
-        </form>
-        <p id="active-case"></p><ul id="investigations"></ul>
-        <button id="export-interactions" type="button" hidden>Exportar todas as interações do colaborador</button>
-      </section>
       <section aria-labelledby="accounts-title">
         <h3 id="accounts-title">Contas de colaboradores</h3>
         <h4>Criar colaborador</h4>
@@ -88,6 +66,38 @@
         </form>
       </section>
       </div>
+      </div>
+      <div id="page-interactions" class="portal-page" data-page="interactions" hidden>
+        <div class="overview-heading"><div><p class="overview-kicker">Governança · consulta</p><h2>Interações por colaborador</h2><p>Pesquise pelo nome ou código e consulte as interações registradas.</p></div></div>
+        <section class="analytics-interactions" aria-labelledby="collaborator-search-title">
+          <h3 id="collaborator-search-title">Buscar colaborador</h3>
+          <form id="collaborator-search-form">
+            <label>Nome ou código <input id="collaborator-query" required minlength="2" maxlength="128" autocomplete="off"></label>
+            <button>Buscar</button>
+          </form>
+          <p id="collaborator-count" role="status" aria-live="polite"></p>
+          <ul id="collaborators"></ul>
+          <button id="collaborator-load-more" type="button" hidden>Carregar mais colaboradores</button>
+        </section>
+        <section id="selected-collaborator" aria-labelledby="selected-collaborator-title" hidden>
+          <div class="collaborator-selection-heading">
+            <h3 id="selected-collaborator-title"></h3>
+            <a id="export-collaborator" class="collaborator-export" href="#" download="interacoes-colaborador.json" hidden>Exportar todas as interações</a>
+          </div>
+          <p class="feature-note">A busca consulta o texto protegido armazenado pela política da Governança. O termo não aparece na URL nem na trilha de auditoria.</p>
+          <form id="interaction-search-form">
+            <label>Texto no prompt ou resposta <input id="interaction-query" maxlength="256" autocomplete="off"></label>
+            <label>Plataforma <select id="interaction-platform"><option value="">Todas</option><option value="chatgpt_web">ChatGPT</option><option value="claude_web">Claude</option></select></label>
+            <label>De (UTC) <input id="interaction-from" type="datetime-local"></label>
+            <label>Até (UTC) <input id="interaction-to" type="datetime-local"></label>
+            <button>Buscar interações</button>
+          </form>
+          <p id="interaction-count" role="status" aria-live="polite"></p>
+          <ul id="collaborator-interactions"></ul>
+          <button id="interaction-load-more" type="button" hidden>Carregar mais interações</button>
+          <h4>Conteúdo da interação selecionada</h4>
+          <div id="interaction-detail" class="interaction-detail" aria-live="polite"></div>
+        </section>
       </div>
       <div id="page-health" class="portal-page" data-page="health" hidden>
         <section aria-labelledby="health-title">

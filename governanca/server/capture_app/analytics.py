@@ -2,14 +2,44 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 import json
 from typing import Literal
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
+from pydantic import BaseModel, Field
 
-from .db import connect, iso, record_privacy_audit
+from .db import connect, iso, record_privacy_audit, utc_now
 from .security import require_analytics_operator, require_content_viewer, require_governance_analytics
 from .settings import Settings, get_settings
 
 
 router = APIRouter(prefix="/v1/admin/analytics", tags=["analytics"])
+PAGE_SIZE = 25
+
+
+class InteractionCursor(BaseModel):
+    received_at: datetime
+    interaction_id: str = Field(min_length=1, max_length=128)
+
+
+class CollaboratorInteractionSearch(BaseModel):
+    query: str | None = Field(default=None, max_length=256)
+    platform: Literal["chatgpt_web", "claude_web"] | None = None
+    start: datetime | None = None
+    end: datetime | None = None
+    cursor: InteractionCursor | None = None
+
+
+def _literal_pattern(value: str) -> str:
+    return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _collaborator_row(db, organization_code: str, employee_code: str):
+    return db.execute(
+        """SELECT employee.code, COALESCE(employee.display_name, employee.code) AS display_name
+           FROM public.employees employee
+           WHERE employee.code = ?
+             AND employee.organization_id = (SELECT id FROM public.organizations WHERE code = ?)
+             AND employee.role = 'collaborator'""",
+        (employee_code, organization_code),
+    ).fetchone()
 
 
 def _normalize_period(start: datetime | None, end: datetime | None) -> tuple[datetime | None, datetime | None]:
@@ -356,4 +386,224 @@ def search_interactions(
         "total": total,
         "limit": limit,
         "offset": offset,
+    }
+
+
+@router.get("/collaborators")
+def search_collaborators(
+    response: Response,
+    q: str = Query(min_length=2, max_length=128),
+    limit: int = Query(default=25, ge=1, le=100),
+    after_name: str | None = Query(default=None, max_length=255),
+    after_code: str | None = Query(default=None, max_length=128),
+    viewer: dict = Depends(require_content_viewer),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="Search text must contain at least 2 characters")
+    pattern = _literal_pattern(query)
+    if (after_name is None) != (after_code is None):
+        raise HTTPException(status_code=422, detail="Both collaborator cursor fields are required")
+    where = """employee.organization_id = (SELECT id FROM public.organizations WHERE code = ?)
+                 AND employee.role = 'collaborator'
+                 AND (COALESCE(employee.display_name, employee.code) ILIKE ? ESCAPE '\\'
+                      OR employee.code ILIKE ? ESCAPE '\\')"""
+    values = [viewer["organization_code"], pattern, pattern]
+    if after_name is not None and after_code is not None:
+        where += " AND (COALESCE(employee.display_name, employee.code) > ? OR " \
+                 "(COALESCE(employee.display_name, employee.code) = ? AND employee.code > ?))"
+        values.extend((after_name, after_name, after_code))
+    with connect(settings) as db:
+        rows = db.execute(
+            f"""SELECT employee.code AS employee_code,
+                       COALESCE(employee.display_name, employee.code) AS display_name,
+                       COALESCE(department.name, 'Sem departamento') AS department_name
+                FROM public.employees employee
+                LEFT JOIN public.departments department ON department.id = employee.department_id
+                WHERE {where}
+                ORDER BY display_name, employee.code
+                LIMIT ?""",
+            [*values, limit + 1],
+        ).fetchall()
+        has_more = len(rows) > limit
+        items = rows[:limit]
+        targets = ",".join(item["employee_code"] for item in items) or "none"
+        record_privacy_audit(
+            db, "content_read", viewer["actor_sub"],
+            f"GET /v1/admin/analytics/collaborators organization={viewer['organization_code']} targets={targets}",
+            len(items),
+        )
+    next_cursor = None
+    if has_more and items:
+        last = items[-1]
+        next_cursor = {"display_name": last["display_name"], "employee_code": last["employee_code"]}
+    return {
+        "items": [dict(row) for row in items],
+        "limit": limit,
+        "next_cursor": next_cursor,
+    }
+
+
+@router.post("/collaborators/{employee_code}/interactions/search")
+def search_collaborator_interactions(
+    response: Response,
+    body: CollaboratorInteractionSearch,
+    employee_code: str = Path(..., min_length=1, max_length=128),
+    viewer: dict = Depends(require_content_viewer),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    start, end = _normalize_period(body.start, body.end)
+    cursor_at, _ = _normalize_period(body.cursor.received_at, None) if body.cursor else (None, None)
+    query = body.query.strip() if body.query else ""
+    if body.query is not None and len(query) < 2:
+        raise HTTPException(status_code=422, detail="Search text must contain at least 2 characters")
+
+    where = ["i.employee_id = ?"]
+    values: list[str | int] = [employee_code]
+    if body.platform:
+        where.append("i.platform = ?")
+        values.append(body.platform)
+    if start:
+        where.append("i.received_at >= ?")
+        values.append(iso(start))
+    if end:
+        where.append("i.received_at < ?")
+        values.append(iso(end))
+    if body.cursor:
+        cursor_at = iso(cursor_at)
+        where.append("(i.received_at < ? OR (i.received_at = ? AND i.interaction_id > ?))")
+        values.extend((cursor_at, cursor_at, body.cursor.interaction_id))
+    if query:
+        pattern = _literal_pattern(query)
+        prompt_text = "i.prompt_json::jsonb ->> 'text'" if settings.uses_postgres else "json_extract(i.prompt_json, '$.text')"
+        where.append(f"""(LOWER(COALESCE({prompt_text}, '')) LIKE LOWER(?) ESCAPE '\\'
+                     OR EXISTS (SELECT 1 FROM responses r WHERE r.interaction_id = i.interaction_id
+                                AND LOWER(r.text) LIKE LOWER(?) ESCAPE '\\'))""")
+        values.extend((pattern, pattern))
+    where_sql = " AND ".join(where)
+
+    with connect(settings) as db:
+        if _collaborator_row(db, viewer["organization_code"], employee_code) is None:
+            raise HTTPException(status_code=404, detail="collaborator not found")
+        rows = db.execute(
+            f"""SELECT i.interaction_id, i.employee_id, i.department_code, i.platform, i.status, i.received_at
+                FROM interactions i
+                JOIN public.employees employee ON employee.code = i.employee_id
+                WHERE employee.organization_id = (SELECT id FROM public.organizations WHERE code = ?)
+                  AND employee.role = 'collaborator' AND {where_sql}
+                ORDER BY i.received_at DESC, i.interaction_id ASC
+                LIMIT ?""",
+            [viewer["organization_code"], *values, PAGE_SIZE + 1],
+        ).fetchall()
+        has_more = len(rows) > PAGE_SIZE
+        items = rows[:PAGE_SIZE]
+        record_privacy_audit(
+            db, "content_read", viewer["actor_sub"],
+            f"POST /v1/admin/analytics/collaborators/{employee_code}/interactions/search "
+            f"organization={viewer['organization_code']}",
+            len(items),
+        )
+    next_cursor = None
+    if has_more and items:
+        last = items[-1]
+        next_cursor = {"received_at": last["received_at"], "interaction_id": last["interaction_id"]}
+    return {
+        "items": [dict(row) for row in items],
+        "next_cursor": next_cursor,
+    }
+
+
+@router.get("/collaborators/{employee_code}/export")
+def export_collaborator_interactions(
+    response: Response,
+    employee_code: str = Path(..., min_length=1, max_length=128),
+    viewer: dict = Depends(require_content_viewer),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    with connect(settings) as db:
+        collaborator = _collaborator_row(db, viewer["organization_code"], employee_code)
+        if collaborator is None:
+            raise HTTPException(status_code=404, detail="collaborator not found")
+        rows = db.execute(
+            """SELECT i.interaction_id, i.employee_id, i.platform, i.status, i.received_at, i.prompt_json,
+                      r.response_id, r.text AS response_text
+               FROM interactions i
+               JOIN public.employees employee ON employee.code = i.employee_id
+               LEFT JOIN responses r ON r.interaction_id = i.interaction_id
+               WHERE i.employee_id = ? AND employee.role = 'collaborator'
+                 AND employee.organization_id = (SELECT id FROM public.organizations WHERE code = ?)
+               ORDER BY i.received_at, i.interaction_id, r.received_at, r.response_id""",
+            (employee_code, viewer["organization_code"]),
+        ).fetchall()
+        interactions = {}
+        for row in rows:
+            interaction = interactions.get(row["interaction_id"])
+            if interaction is None:
+                prompt = json.loads(row["prompt_json"])
+                interaction = {
+                    "interaction_id": row["interaction_id"],
+                    "employee_code": row["employee_id"],
+                    "platform": row["platform"],
+                    "status": row["status"],
+                    "received_at": row["received_at"],
+                    "prompt": {"text": prompt.get("text")},
+                    "responses": [],
+                }
+                interactions[row["interaction_id"]] = interaction
+            if row["response_id"] is not None:
+                interaction["responses"].append({"text": row["response_text"]})
+        record_privacy_audit(
+            db, "content_read", viewer["actor_sub"],
+            f"EXPORT /v1/admin/analytics/collaborators/{employee_code} "
+            f"organization={viewer['organization_code']}",
+            len(interactions),
+        )
+    response.headers["Content-Disposition"] = 'attachment; filename="collaborator-interactions.json"'
+    return {"employee_code": employee_code, "exported_at": utc_now(),
+            "interactions": list(interactions.values())}
+
+
+@router.get("/collaborators/{employee_code}/interactions/{interaction_id}")
+def collaborator_interaction_detail(
+    response: Response,
+    employee_code: str = Path(..., min_length=1, max_length=128),
+    interaction_id: str = Path(..., min_length=1, max_length=128),
+    viewer: dict = Depends(require_content_viewer),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    with connect(settings) as db:
+        row = db.execute(
+            """SELECT i.interaction_id, i.employee_id, i.platform, i.received_at, i.prompt_json
+               FROM interactions i
+               JOIN public.employees employee ON employee.code = i.employee_id
+               WHERE i.interaction_id = ? AND i.employee_id = ?
+                 AND employee.role = 'collaborator'
+                 AND employee.organization_id = (SELECT id FROM public.organizations WHERE code = ?)""",
+            (interaction_id, employee_code, viewer["organization_code"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="interaction not found")
+        responses = db.execute(
+            "SELECT text FROM responses WHERE interaction_id = ? ORDER BY received_at, response_id",
+            (interaction_id,),
+        ).fetchall()
+        record_privacy_audit(
+            db, "content_read", viewer["actor_sub"],
+            f"GET /v1/admin/analytics/collaborators/{employee_code}/interactions/{interaction_id} "
+            f"organization={viewer['organization_code']}",
+            1,
+        )
+    prompt = json.loads(row["prompt_json"])
+    return {
+        "interaction_id": row["interaction_id"],
+        "employee_code": row["employee_id"],
+        "platform": row["platform"],
+        "received_at": row["received_at"],
+        "prompt": {"text": prompt.get("text")},
+        "responses": [{"text": item["text"]} for item in responses],
     }

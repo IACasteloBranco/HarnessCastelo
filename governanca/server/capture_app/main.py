@@ -299,6 +299,37 @@ def archive_machine_installation(
     return {"status": "archived", "installation_id": str(installation_id)}
 
 
+@app.post("/v1/admin/machines/{installation_id}/unarchive")
+def unarchive_machine_installation(
+    installation_id: UUID,
+    scope: dict = Depends(require_governance_analytics),
+    employee: EmployeeInfo = Depends(require_capture_token),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    with connect(settings) as db:
+        begin_write(db, "machines", "privacy_audit")
+        row = db.execute(
+            """SELECT m.revoked_at FROM machines m
+               JOIN public.employees e ON e.code = COALESCE(m.employee_id, m.requested_employee_id)
+               JOIN public.organizations o ON o.id = e.organization_id
+               WHERE m.installation_id = ? AND o.code = ?""",
+            (str(installation_id), scope["organization_code"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Installation not found")
+        if not row["revoked_at"]:
+            raise HTTPException(status_code=409, detail="Installation is not archived")
+        cursor = db.execute(
+            "UPDATE machines SET revoked_at = NULL WHERE installation_id = ? AND revoked_at IS NOT NULL",
+            (str(installation_id),),
+        )
+        if cursor.rowcount != 1:
+            raise HTTPException(status_code=409, detail="Installation changed; refresh and try again")
+        record_privacy_audit(db, "machine_unarchived", employee.code,
+                             f"POST /v1/admin/machines/{installation_id}/unarchive", 1)
+    return {"status": "unarchived", "installation_id": str(installation_id)}
+
+
 @app.get("/v1/admin/machines/assignment-requests")
 def list_machine_assignment_requests(
     scope: dict = Depends(require_analytics_operator),

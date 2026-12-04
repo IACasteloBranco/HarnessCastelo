@@ -63,6 +63,36 @@ async function portal(responses, pathname = '/', confirmResult = true) {
   return { ids, calls, confirmations, location, el: id => document.getElementById(id) };
 }
 
+for (const confirmed of [true, false]) test(`unarchive installation requires confirmation (${confirmed}) and refreshes health`, async () => {
+  let archived = true;
+  const p = await portal({
+    '/api/auth/me': { role: 'governance', must_change_password: false },
+    '/api/capture/v1/admin/analytics/summary': { totals: { interactions: 0, responses: 0 } },
+    '/api/capture/v1/admin/analytics/departments': { departments: [] },
+    '/api/capture/v1/admin/machines/health': () => ({ items: [{ installation_id: 'installation-1',
+      person_name: 'TI-001', revoked_at: archived ? '2026-01-01T00:00:00Z' : null,
+      last_seen_at: null, capture_enabled: 0 }] }),
+    '/api/capture/v1/admin/machines/installation-1/unarchive': options => {
+      assert.equal(options.method, 'POST');
+      archived = false;
+      return { status: 'unarchived' };
+    },
+  }, '/', confirmed);
+  p.el('show-archived-installations').checked = true;
+  await p.el('nav-health').fire('click');
+  await new Promise(resolve => setImmediate(resolve));
+  const row = p.el('installation-health-rows').children[0];
+  assert.equal(row.children.at(-1).children[0].textContent, 'Desarquivar');
+  await row.children.at(-1).children[0].fire('click');
+  assert.match(p.confirmations[0], /TI-001.*restaura o acesso/);
+  assert.equal(archived, !confirmed);
+  assert.equal(p.calls.filter(call => call.url.endsWith('/unarchive')).length, confirmed ? 1 : 0);
+  if (confirmed) {
+    assert.equal(p.el('installation-revoked').textContent, '0');
+    assert.equal(p.el('installation-health-rows').children[0].children.at(-1).children[0].textContent, 'Arquivar');
+  }
+});
+
 test('governance portal redirects temporary-password sessions to the dedicated host', async () => {
   const p = await portal({ '/api/auth/me': { status: 401, body: { detail: 'authentication required' } },
     '/api/auth/login': { must_change_password: true } });
@@ -79,7 +109,7 @@ test('governance document no longer contains the password-change form', () => {
   assert.doesNotMatch(html, /id="change-form"|Senha temporária|Troca obrigatória/);
 });
 
-test('analytics renders only metadata as text and filters interactions', async () => {
+test('collaborator search opens interaction content without an investigation request', async () => {
   const p = await portal({
     '/api/auth/me': { role: 'governance', must_change_password: false },
     '/api/capture/v1/admin/analytics/summary': {
@@ -87,61 +117,71 @@ test('analytics renders only metadata as text and filters interactions', async (
     '/api/capture/v1/admin/analytics/departments': { departments: [{
       department_code: 'FIN', department_name: '<img src=x onerror=alert(1)>',
       platform: 'chatgpt_web', interactions: 3, responses: 2 }] },
-    '/api/capture/v1/admin/analytics/interactions': { items: [], total: 0 },
-    '/api/capture/v1/admin/analytics/interactions?department_code=FIN': { items: [{
-      interaction_id: 'interaction-1', employee_id: 'EMP1', department_code: 'FIN',
-      platform: 'chatgpt_web', status: 'complete', received_at: '2026-11-01T00:00:00Z',
-      prompt: 'NEVER RENDER CONTENT',
-    }], total: 1 },
-    '/api/governance/investigations': { investigations: [] },
-    '/api/capture/v1/admin/machines/assignment-requests': { items: [] },
+    '/api/capture/v1/admin/analytics/collaborators?': { items: [{
+      employee_code: 'EMP1', display_name: 'Pessoa Teste', department_name: 'Financeiro',
+    }] },
+    '/api/capture/v1/admin/analytics/collaborators/EMP1/interactions/search': options => {
+      assert.equal(options.method, 'POST');
+      return { items: [{ interaction_id: 'interaction-1', platform: 'chatgpt_web', status: 'complete',
+        received_at: '2026-11-01T00:00:00Z' }] };
+    },
+    '/api/capture/v1/admin/analytics/collaborators/EMP1/interactions/interaction-1': {
+      prompt: { text: '<img src=x onerror=alert(1)>' }, responses: [{ text: 'resposta sintética' }],
+    },
   });
-  assert.match(p.el('summary').textContent, /3/);
-  const department = p.el('departments').children[0];
-  assert.equal(department.children[0].textContent, '<img src=x onerror=alert(1)>');
-  assert.deepEqual(department.children[1].children.map(group =>
-    group.children.map(cell => cell.textContent)), [
-    ['Plataforma', 'chatgpt_web'], ['Interações', '3'], ['Respostas', '2'],
-  ]);
-  p.el('department-code').value = 'FIN';
-  await p.el('search-form').fire('submit');
-  assert.equal(p.el('interactions').children.length, 1);
-  assert.equal(JSON.stringify(p.el('interactions').children).includes('NEVER RENDER CONTENT'), false);
-  assert.equal(p.calls.at(-1).url, '/api/capture/v1/admin/analytics/interactions?department_code=FIN');
+  await p.el('nav-interactions').fire('click');
+  p.el('collaborator-query').value = 'Pessoa';
+  await p.el('collaborator-search-form').fire('submit');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(p.calls.at(-1).url, /q=Pessoa/);
+  await p.el('collaborators').children[0].children[0].fire('click');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(p.el('export-collaborator').hidden, false);
+  assert.equal(p.el('export-collaborator').href,
+    '/api/capture/v1/admin/analytics/collaborators/EMP1/export');
+  p.el('interaction-query').value = 'termo privado';
+  await p.el('interaction-search-form').fire('submit');
+  await new Promise(resolve => setImmediate(resolve));
+  const search = p.calls.at(-1);
+  assert.equal(search.options.method, 'POST');
+  assert.equal(search.url.includes('termo%20privado'), false);
+  assert.deepEqual(JSON.parse(search.options.body), { query: 'termo privado' });
+  await p.el('collaborator-interactions').children[0].children.at(-1).fire('click');
+  assert.equal(p.el('interaction-detail').children[0].textContent, '<img src=x onerror=alert(1)>');
+  assert.equal(p.el('interaction-detail').children[1].textContent, 'resposta sintética');
+  assert.equal(p.calls.some(call => call.url.includes('/api/governance/investigations')), false);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  assert.match(html, /id="export-collaborator"[^>]*>Exportar todas as interações/);
+  assert.doesNotMatch(html, /id="investigation-form"|Solicitar acesso a interações/);
 });
 
-test('approved access scopes content and prevents stale detail from returning', async () => {
+test('a stale collaborator detail cannot return after selecting another collaborator', async () => {
   let resolveDetail;
-  let detailResponse = { prompt: { text: '<img src=x onerror=alert(1)>' }, responses: [{ text: 'answer' }] };
   const p = await portal({
     '/api/auth/me': { role: 'governance', must_change_password: false },
-    '/api/capture/v1/admin/analytics/summary': { totals: { interactions: 1, responses: 1 } },
+    '/api/capture/v1/admin/analytics/summary': { totals: { interactions: 0, responses: 0 } },
     '/api/capture/v1/admin/analytics/departments': { departments: [] },
-    '/api/capture/v1/admin/analytics/interactions': { items: [{
-      interaction_id: '00000000-0000-0000-0000-000000000001', employee_id: 'EMP1',
-      department_code: 'FIN', platform: 'chatgpt_web', status: 'complete', received_at: 'now',
-    }], total: 1 },
-    '/api/governance/investigations': { investigations: [{ id: 'case-1',
-      purpose: '<script>bad()</script>', status: 'approved', viewers: ['GOV1'], requested_by: 'GOV1',
-      can_approve: false, can_reject: false, can_use: true,
-      target_employee_code: 'EMP1', expires_at: '2099-01-01T00:00:00Z',
-    }] },
-    '/api/capture/v1/interactions/00000000-0000-0000-0000-000000000001?investigation_id=case-1': () => detailResponse,
+    '/api/capture/v1/admin/analytics/collaborators?': { items: [
+      { employee_code: 'EMP1', display_name: 'Pessoa 1', department_name: 'Financeiro' },
+      { employee_code: 'EMP2', display_name: 'Pessoa 2', department_name: 'Financeiro' },
+    ] },
+    '/api/capture/v1/admin/analytics/collaborators/EMP1/interactions/search': { items: [
+      { interaction_id: 'interaction-1', platform: 'chatgpt_web', received_at: 'now' }] },
+    '/api/capture/v1/admin/analytics/collaborators/EMP2/interactions/search': { items: [] },
+    '/api/capture/v1/admin/analytics/collaborators/EMP1/interactions/interaction-1': () =>
+      new Promise(resolve => { resolveDetail = resolve; }),
   });
-  const item = p.el('interactions').children[0];
-  assert.equal(item.children.at(-1).listeners.click, undefined);
-  assert.match(p.el('investigations').children[0].children[0].textContent, /^<script>bad\(\)<\/script>/);
-  assert.deepEqual(p.el('investigations').children[0].children
-    .filter(child => child.type === 'button').map(button => button.textContent), ['Usar acesso']);
-  await p.el('investigations').children[0].children.at(-1).fire('click');
-  await p.el('interactions').children[0].children.at(-1).fire('click');
-  assert.equal(p.el('detail').children[0].textContent, '<img src=x onerror=alert(1)>');
-  detailResponse = new Promise(resolve => { resolveDetail = resolve; });
-  const pendingDetail = p.el('interactions').children[0].children.at(-1).fire('click');
-  await p.el('search-form').fire('submit');
+  await p.el('nav-interactions').fire('click');
+  p.el('collaborator-query').value = 'Pessoa';
+  await p.el('collaborator-search-form').fire('submit');
+  await new Promise(resolve => setImmediate(resolve));
+  await p.el('collaborators').children[0].children[0].fire('click');
+  await new Promise(resolve => setImmediate(resolve));
+  const pendingDetail = p.el('collaborator-interactions').children[0].children.at(-1).fire('click');
+  await p.el('collaborators').children[1].children[0].fire('click');
   resolveDetail({ prompt: { text: 'STALE PRIVATE CONTENT' }, responses: [] });
   await pendingDetail;
-  assert.equal(p.el('detail').children.length, 0);
+  assert.equal(p.el('interaction-detail').children.length, 0);
 });
 
 test('governance creates collaborator credentials without machine approval controls', async () => {
@@ -262,12 +302,13 @@ test('TV dashboard loads prompts and responses with employee and department', as
 
 test('governance portal uses a new cache key for its application script', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  assert.match(html, /app\.js\?v=20261127-heartbeat-settings/);
+  assert.match(html, /app\.js\?v=20261204-collaborator-export-unarchive/);
 });
 
 test('governance navigation buttons and pages match the ids used by the app', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  for (const id of ['nav-overview', 'nav-health', 'nav-policies', 'page-overview', 'page-health', 'page-policies']) {
+  for (const id of ['nav-overview', 'nav-interactions', 'nav-health', 'nav-policies',
+    'page-overview', 'page-interactions', 'page-health', 'page-policies']) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
 });
@@ -285,12 +326,11 @@ test('health view uses real daily capture totals and hides department codes', as
     '/api/auth/governance/departments': { departments: [{ code: 'FIN-SECRET', name: 'Fiscal' }] },
     '/api/governance/investigations': { investigations: [] },
   });
+  await p.el('nav-health').fire('click');
   assert.equal(p.el('activity-interactions').textContent, '4');
   assert.equal(p.el('activity-complete').textContent, '3');
   assert.equal(p.el('activity-incomplete').textContent, '1');
   assert.match(p.el('activity-last-event').textContent, /Última atividade registrada hoje/);
-  assert.equal(p.el('department-code').children[1].textContent, 'Fiscal');
-  assert.equal(p.el('department-code').children[1].value, 'FIN-SECRET');
   assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8'), /25 nov 2026|8 exemplos|50 instalações fictícias|v1 · aprovada/);
 });
 
@@ -351,10 +391,11 @@ test('governance can save behavior changes with the current policy version', asy
 test('first-login document owns the password-change forms and links back to governance', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   for (const id of ['login-screen', 'portal-screen', 'login-form',
-    'search-form', 'investigation-form', 'account-form', 'export-interactions', 'detail',
+    'collaborator-search-form', 'interaction-search-form', 'export-collaborator', 'account-form', 'interaction-detail',
     'tv-interactions-list']) {
     assert.match(html, new RegExp(`id="${id}"`));
   }
+  assert.doesNotMatch(html, /investigation-form|Solicitar acesso a interações|export-interactions/);
   assert.doesNotMatch(html, /id="change-form"|Senha temporária|Troca obrigatória/);
   assert.match(html, /id="portal-screen"[^>]*hidden/);
   assert.doesNotMatch(html, /convite|ativação de conta/i);
@@ -409,134 +450,29 @@ test('logout clears sensitive content and returns to login', async () => {
     '/api/capture/v1/admin/machines/assignment-requests': { items: [] },
     '/api/auth/logout': { status: 204 },
   });
-  p.el('detail').append(Object.assign(element(), { textContent: 'private prompt' }));
+  p.el('interaction-detail').append(Object.assign(element(), { textContent: 'private prompt' }));
   await p.el('logout').fire('click');
-  assert.equal(p.el('detail').children.length, 0);
+  assert.equal(p.el('interaction-detail').children.length, 0);
   assert.equal(p.el('portal-screen').hidden, true);
   assert.equal(p.el('login-screen').hidden, false);
   assert.equal(p.calls.at(-1).url, '/api/auth/logout');
 });
 
-test('older filtered interaction response cannot replace newer results', async () => {
-  let resolveOld;
-  const old = new Promise(resolve => { resolveOld = resolve; });
+test('logout prevents a pending collaborator search from restoring results', async () => {
+  let resolveSearch;
   const p = await portal({
     '/api/auth/me': { role: 'governance', must_change_password: false },
     '/api/capture/v1/admin/analytics/summary': { totals: { interactions: 0, responses: 0 } },
     '/api/capture/v1/admin/analytics/departments': { departments: [] },
-    '/api/capture/v1/admin/analytics/interactions': { items: [], total: 0 },
-    '/api/capture/v1/admin/analytics/interactions?department_code=OLD': () => old,
-    '/api/capture/v1/admin/analytics/interactions?department_code=NEW': { items: [
-      { interaction_id: 'new', employee_id: 'EMP', person_name: 'Pessoa nova', department_name: 'Financeiro',
-        department_code: 'FIN', platform: 'chatgpt_web', status: 'complete', received_at: '2026-11-19T15:00:00Z' }], total: 1 },
-    '/api/governance/investigations': { investigations: [] },
-    '/api/capture/v1/admin/machines/assignment-requests': { items: [] },
-  });
-  p.el('department-code').value = 'OLD';
-  const pending = p.el('search-form').fire('submit');
-  p.el('department-code').value = 'NEW';
-  await p.el('search-form').fire('submit');
-  resolveOld({ items: [{ interaction_id: 'old', employee_id: 'EMP' }], total: 1 });
-  await pending;
-  const rendered = p.el('interactions').children[0].children.map(cell => cell.textContent);
-  assert.deepEqual(rendered, ['Pessoa nova', 'Financeiro', 'chatgpt_web', 'complete', '19/11/2026, 12:00']);
-});
-
-test('UTC period applies to summary, departments, and interactions', async () => {
-  const period = 'from=2026-11-01T10%3A00%3A00.000Z&to=2026-11-02T10%3A00%3A00.000Z';
-  const p = await portal({
-    '/api/auth/me': { role: 'governance', must_change_password: false },
-    '/api/capture/v1/admin/analytics/summary': { totals: { interactions: 0, responses: 0 } },
-    '/api/capture/v1/admin/analytics/departments': { departments: [] },
-    '/api/capture/v1/admin/analytics/interactions': { items: [], total: 0 },
-    [`/api/capture/v1/admin/analytics/summary?${period}`]: { totals: { interactions: 2, responses: 1 } },
-    [`/api/capture/v1/admin/analytics/departments?${period}`]: { departments: [] },
-    [`/api/capture/v1/admin/analytics/interactions?${period}`]: { items: [], total: 0 },
-    '/api/governance/investigations': { investigations: [] },
-    '/api/capture/v1/admin/machines/assignment-requests': { items: [] },
-  });
-  p.el('from-date').value = '2026-11-01T10:00';
-  p.el('to-date').value = '2026-11-02T10:00';
-  await p.el('search-form').fire('submit');
-  assert.equal(p.el('summary').textContent.includes('2'), true);
-  assert.deepEqual(p.calls.slice(-3).map(call => call.url).sort(), [
-    `/api/capture/v1/admin/analytics/summary?${period}`,
-    `/api/capture/v1/admin/analytics/departments?${period}`,
-    `/api/capture/v1/admin/analytics/interactions?${period}`,
-  ].sort());
-});
-
-test('access request grants scoped use without a second approver', async () => {
-  let created = false;
-  const access = { id: 'case-2', purpose: 'Suspeita documentada de vazamento', status: 'approved',
-    requested_by: 'GOV1', viewers: ['GOV1'], can_approve: false, can_reject: false, can_use: true,
-    target_employee_code: 'EMP1', expires_at: '2099-01-01T00:00:00Z' };
-  const p = await portal({
-    '/api/auth/me': { role: 'governance', must_change_password: false },
-    '/api/capture/v1/admin/analytics/summary': { totals: { interactions: 0, responses: 0 } },
-    '/api/capture/v1/admin/analytics/departments': { departments: [] },
-    '/api/capture/v1/admin/analytics/interactions': { items: [{
-      interaction_id: '00000000-0000-0000-0000-000000000002', employee_id: 'EMP1',
-    }], total: 1 },
-    '/api/capture/v1/admin/machines/assignment-requests': { items: [] },
-    '/api/governance/investigations': options => {
-      if (options.method === 'POST') { created = true; return access; }
-      return { investigations: created ? [access] : [] };
-    },
-    '/api/capture/v1/interactions/00000000-0000-0000-0000-000000000002?investigation_id=case-2': {
-      prompt: { text: 'synthetic prompt' }, responses: [{ text: 'synthetic response' }],
-    },
-  });
-  p.el('investigation-employee-code').value = 'EMP1';
-  await p.el('investigation-form').fire('submit');
-  const request = p.calls.find(call => call.url === '/api/governance/investigations' && call.options.method === 'POST');
-  assert.deepEqual(JSON.parse(request.options.body), {
-    employee_code: 'EMP1',
-  });
-  assert.match(p.el('active-case').textContent, /acesso registrado para EMP1 até 2099/i);
-  assert.deepEqual(p.el('investigations').children[0].children
-    .filter(child => child.type === 'button').map(button => button.textContent), ['Usar acesso']);
-  await p.el('investigations').children[0].children.at(-1).fire('click');
-  await p.el('interactions').children[0].children.at(-1).fire('click');
-  assert.equal(p.el('detail').children[0].textContent, 'synthetic prompt');
-  assert.equal(p.calls.some(call => call.url.includes('/decision/')), false);
-});
-
-test('legacy pending investigation has no decision or content action', async () => {
-  const p = await portal({
-    '/api/auth/me': { role: 'governance', must_change_password: false },
-    '/api/capture/v1/admin/analytics/summary': { totals: { interactions: 0, responses: 0 } },
-    '/api/capture/v1/admin/analytics/departments': { departments: [] },
-    '/api/capture/v1/admin/analytics/interactions': { items: [], total: 0 },
-    '/api/capture/v1/admin/machines/assignment-requests': { items: [] },
-    '/api/governance/investigations': { investigations: [{ id: 'case-legacy', purpose: 'Legacy case',
-      status: 'pending', viewers: ['GOV1'], requested_by: 'GOV2', target_employee_code: null,
-      can_approve: false, can_reject: false, can_use: false }] },
-  });
-  const buttons = p.el('investigations').children[0].children.filter(child => child.type === 'button');
-  assert.deepEqual(buttons.map(child => child.textContent), []);
-});
-
-test('logout prevents a pending analytics response from restoring private data', async () => {
-  let resolveSummary;
-  let slow = false;
-  const p = await portal({
-    '/api/auth/me': { role: 'governance', must_change_password: false },
-    '/api/capture/v1/admin/analytics/summary': () => slow
-      ? new Promise(resolve => { resolveSummary = resolve; })
-      : { totals: { interactions: 0, responses: 0 } },
-    '/api/capture/v1/admin/analytics/departments': { departments: [] },
-    '/api/capture/v1/admin/analytics/interactions': { items: [], total: 0 },
-    '/api/governance/investigations': { investigations: [] },
-    '/api/capture/v1/admin/machines/assignment-requests': { items: [] },
+    '/api/capture/v1/admin/analytics/collaborators?': () => new Promise(resolve => { resolveSearch = resolve; }),
     '/api/auth/logout': { status: 204 },
   });
-  slow = true;
-  const pending = p.el('search-form').fire('submit');
+  p.el('collaborator-query').value = 'Pessoa';
+  const pending = p.el('collaborator-search-form').fire('submit');
   await new Promise(resolve => setImmediate(resolve));
   await p.el('logout').fire('click');
-  resolveSummary({ totals: { interactions: 99, responses: 1 } });
+  resolveSearch({ items: [{ employee_code: 'EMP1', display_name: 'Pessoa 1' }] });
   await pending;
-  assert.equal(p.el('summary').textContent, '');
+  assert.equal(p.el('collaborators').children.length, 0);
   assert.equal(p.el('portal-screen').hidden, true);
 });
