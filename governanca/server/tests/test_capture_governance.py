@@ -12,7 +12,7 @@ from fastapi.routing import APIRoute
 from sqlalchemy import delete, select
 
 from governanca.server.capture_app.analytics import router as analytics_router
-from governanca.server.capture_app.db import connect, initialize, iso
+from governanca.server.capture_app.db import _initialize_postgres, connect, initialize, iso
 from governanca.server.capture_app.integration import CAPTURE_PATHS, capture_app
 from governanca.server.capture_app.main import (MachineAssignmentRequest, app as legacy_capture_app,
                                                 request_machine_assignment)
@@ -25,6 +25,14 @@ from governanca.server.app import app
 
 
 class CaptureRouteMountingTests(unittest.TestCase):
+    def test_unarchive_route_is_mounted(self):
+        path = "/v1/admin/machines/{installation_id}/unarchive"
+        routes = [route for route in capture_app().router.routes
+                  if isinstance(route, APIRoute) and route.path == path]
+        self.assertIn(path, CAPTURE_PATHS)
+        self.assertEqual(len(routes), 1)
+        self.assertEqual(routes[0].methods, {"POST"})
+
     def test_governance_department_analytics_is_mounted(self):
         route = next((route for route in analytics_router.routes
                       if isinstance(route, APIRoute)
@@ -50,6 +58,18 @@ class CaptureRouteMountingTests(unittest.TestCase):
                       and route.methods == analytics_route.methods]
         self.assertEqual(len(routes), 1)
         self.assertIs(routes[0].endpoint, analytics_route.endpoint)
+
+    def test_collaborator_interaction_routes_are_mounted(self):
+        expected = {
+            ("/v1/admin/analytics/collaborators", frozenset({"GET"})),
+            ("/v1/admin/analytics/collaborators/{employee_code}/interactions/search", frozenset({"POST"})),
+            ("/v1/admin/analytics/collaborators/{employee_code}/export", frozenset({"GET"})),
+            ("/v1/admin/analytics/collaborators/{employee_code}/interactions/{interaction_id}", frozenset({"GET"})),
+        }
+        routes = [route for route in capture_app().router.routes if isinstance(route, APIRoute)]
+        mounted = {(route.path, frozenset(route.methods or ())) for route in routes}
+        self.assertTrue(expected.issubset(mounted))
+        self.assertTrue(all(path in CAPTURE_PATHS for path, _ in expected))
 
 
 @unittest.skipUnless(os.environ.get("HARNESS_TEST_DATABASE_URL"), "requires a disposable PostgreSQL database")
@@ -135,6 +155,126 @@ class CaptureGovernanceTests(unittest.IsolatedAsyncioTestCase):
                     (str(uuid4()), interaction_id, str(uuid4()), "synthetic-response-fingerprint",
                      "synthetic response", "complete", timestamp, timestamp),
                 )
+
+    async def test_unarchive_is_scoped_audited_and_preserves_installation(self):
+        installation_id = str(uuid4())
+        url = f"/api/capture/v1/admin/machines/{installation_id}/unarchive"
+        headers = {"Origin": "https://app.test"}
+        timestamp = iso(datetime.now(timezone.utc))
+        foreign_org = f"foreign-{uuid4().hex}"
+        with connect(get_settings()) as db:
+            db.execute("INSERT INTO public.organizations(id, code, name, created_at) VALUES (?, ?, ?, ?)",
+                       (uuid4(), foreign_org, "Foreign test organization", datetime.now(timezone.utc)))
+        try:
+            with connect(get_settings()) as db:
+                db.execute(
+                    """INSERT INTO machines (installation_id, public_key_json, key_fingerprint,
+                       created_at, employee_id, department_code, revoked_at, last_seen_at, capture_enabled)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (installation_id, '{}', 'original-key', timestamp, self.viewer,
+                     self.department, timestamp, timestamp, 0),
+                )
+            self.assertEqual((await self.clients["anonymous"].post(url, headers=headers)).status_code, 401)
+            self.assertEqual((await self.clients["denied"].post(url, headers=headers)).status_code, 403)
+            self.assertEqual((await self.clients["viewer"].post(url)).status_code, 403)
+            missing = url.replace(installation_id, str(uuid4()))
+            self.assertEqual((await self.clients["viewer"].post(missing, headers=headers)).status_code, 404)
+            with patch("governanca.server.capture_app.main.record_privacy_audit", side_effect=RuntimeError("audit unavailable")):
+                with self.assertRaisesRegex(RuntimeError, "audit unavailable"):
+                    await self.clients["viewer"].post(url, headers=headers)
+            with connect(get_settings()) as db:
+                self.assertEqual(db.execute("SELECT revoked_at FROM machines WHERE installation_id = ?",
+                                            (installation_id,)).fetchone()["revoked_at"], timestamp)
+                # Exercise the organization boundary using a real authenticated governance session.
+                db.execute("UPDATE public.employees SET organization_id = (SELECT id FROM public.organizations WHERE code = ?) WHERE code = ?",
+                           (foreign_org, self.approver))
+            self.assertEqual((await self.clients["approver"].post(url, headers=headers)).status_code, 404)
+            restored = await self.clients["viewer"].post(url, headers=headers)
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertEqual(restored.json()["status"], "unarchived")
+            self.assertEqual((await self.clients["viewer"].post(url, headers=headers)).status_code, 409)
+            with connect(get_settings()) as db:
+                row = db.execute("SELECT * FROM machines WHERE installation_id = ?", (installation_id,)).fetchone()
+                self.assertIsNone(row["revoked_at"])
+                self.assertEqual((row["key_fingerprint"], row["employee_id"], row["last_seen_at"], row["capture_enabled"]),
+                                 ('original-key', self.viewer, timestamp, 0))
+                audits = db.execute("SELECT action, record_count FROM privacy_audit WHERE event_type = ? AND actor_id = ?",
+                                    ('machine_unarchived', self.viewer)).fetchall()
+                self.assertEqual([(row["action"], row["record_count"]) for row in audits],
+                                 [(f"POST /v1/admin/machines/{installation_id}/unarchive", 1)])
+        finally:
+            with connect(get_settings()) as db:
+                db.execute("DELETE FROM machines WHERE installation_id = ?", (installation_id,))
+                db.execute("UPDATE public.employees SET organization_id = (SELECT id FROM public.organizations WHERE code = ?) WHERE code = ?",
+                           (self.org, self.approver))
+                db.execute("DELETE FROM public.organizations WHERE code = ?", (foreign_org,))
+
+    async def test_capture_audit_upgrade_from_14_preserves_records_and_indexes(self):
+        with connect(get_settings()) as db, db.transaction(force_rollback=True):
+            db.execute("DELETE FROM schema_migrations WHERE version = '1.5'")
+            db.execute("ALTER TABLE privacy_audit DROP CONSTRAINT privacy_audit_event_type_check")
+            db.execute("""ALTER TABLE privacy_audit ADD CONSTRAINT privacy_audit_event_type_check
+                       CHECK (event_type IN ('content_read', 'content_read_denied', 'employee_data_deleted', 'machine_archived'))""")
+            db.execute("INSERT INTO schema_migrations(version, applied_at) VALUES ('1.4', ?) ON CONFLICT DO NOTHING", (iso(datetime.now(timezone.utc)),))
+            db.execute("INSERT INTO privacy_audit(event_type, occurred_at, actor_id, action, record_count) VALUES (?, ?, ?, ?, ?)",
+                       ('machine_archived', iso(datetime.now(timezone.utc)), self.viewer, 'preserved archive', 1))
+            before = db.execute("SELECT * FROM privacy_audit ORDER BY audit_id").fetchall()
+            indexes = db.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'governance_capture' ORDER BY indexname").fetchall()
+            _initialize_postgres(db)
+            _initialize_postgres(db)
+            self.assertEqual(db.execute("SELECT * FROM privacy_audit ORDER BY audit_id").fetchall(), before)
+            self.assertEqual(db.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'governance_capture' ORDER BY indexname").fetchall(), indexes)
+            db.execute("INSERT INTO privacy_audit(event_type, occurred_at, actor_id, action, record_count) VALUES (?, ?, ?, ?, ?)",
+                       ('machine_unarchived', iso(datetime.now(timezone.utc)), self.viewer, 'test upgrade', 1))
+
+    async def test_collaborator_search_reads_only_the_selected_org_and_audits_content(self):
+        client = self.clients["viewer"]
+        anonymous_export = await self.clients["anonymous"].get(
+            f"/api/capture/v1/admin/analytics/collaborators/{self.other_employee}/export")
+        self.assertEqual(anonymous_export.status_code, 401)
+        collaborator_export = await self.clients["denied"].get(
+            f"/api/capture/v1/admin/analytics/collaborators/{self.other_employee}/export")
+        self.assertEqual(collaborator_export.status_code, 403)
+
+        collaborators = await client.get(
+            "/api/capture/v1/admin/analytics/collaborators", params={"q": "other-"})
+        self.assertEqual(collaborators.status_code, 200, collaborators.text)
+        self.assertEqual([item["employee_code"] for item in collaborators.json()["items"]],
+                         [self.other_employee])
+
+        search = await client.post(
+            f"/api/capture/v1/admin/analytics/collaborators/{self.other_employee}/interactions/search",
+            json={"query": "synthetic response"},
+            headers={"Origin": "https://app.test"},
+        )
+        self.assertEqual(search.status_code, 200, search.text)
+        self.assertEqual(len(search.json()["items"]), 1)
+        interaction_id = search.json()["items"][0]["interaction_id"]
+        self.assertEqual(interaction_id, self.interaction_ids[3])
+
+        detail = await client.get(
+            f"/api/capture/v1/admin/analytics/collaborators/{self.other_employee}/interactions/{interaction_id}")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertEqual(detail.json()["prompt"]["text"], "synthetic prompt")
+        self.assertEqual([answer["text"] for answer in detail.json()["responses"]], ["synthetic response"])
+        self.assertNotIn("source_ip", detail.json())
+        self.assertNotIn("device_installation_id", detail.json())
+
+        export = await client.get(
+            f"/api/capture/v1/admin/analytics/collaborators/{self.other_employee}/export")
+        self.assertEqual(export.status_code, 200, export.text)
+        self.assertIn("attachment", export.headers["content-disposition"])
+        self.assertEqual(export.json()["employee_code"], self.other_employee)
+        self.assertEqual(len(export.json()["interactions"]), 1)
+        self.assertEqual(export.json()["interactions"][0]["responses"][0]["text"], "synthetic response")
+
+        with connect(get_settings()) as db:
+            audits = db.execute(
+                "SELECT action, record_count FROM privacy_audit WHERE actor_id = ? AND action LIKE ?",
+                (self.viewer, f"%{self.other_employee}%"),
+            ).fetchall()
+        self.assertEqual([row["record_count"] for row in audits], [1, 1, 1, 1])
+        self.assertTrue(all("synthetic response" not in row["action"] for row in audits))
 
     async def test_governance_employee_can_be_assigned_to_department_for_capture(self):
         code = f"governance-{uuid4().hex}"
@@ -242,7 +382,9 @@ class CaptureGovernanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("/v1/admin/analytics/departments", frozenset({"GET"})), keys)
         self.assertIn(("/v1/admin/analytics/interactions", frozenset({"GET"})), keys)
 
-    async def test_governance_capture_access_is_scoped_and_audited(self):
+    @patch("governanca.server.capture_app.analytics.datetime", wraps=datetime)
+    async def test_governance_capture_access_is_scoped_and_audited(self, analytics_datetime):
+        analytics_datetime.now.return_value = datetime(2026, 10, 30, 13, tzinfo=timezone.utc)
         await self._login_routes_allowlist_and_deduplication()
         anonymous = await self.clients["anonymous"].get(
             "/api/capture/v1/admin/analytics/interactions")

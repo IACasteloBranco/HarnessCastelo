@@ -17,3 +17,18 @@ A regra de contexto usa infoTypes e hotwords da API Sensitive Data Protection. C
 O Google informa que a quantidade e o tipo de infoTypes afetam a latência e que `PERSON_NAME` pode aumentar bastante o tempo de inspeção. Como o envio depende dessa inspeção, uma chamada acima do limite configurado continua falhando de modo fechado.
 
 A extensão continua usando os caminhos `/api/auth/extension/*`, `/api/capture/*` e `/healthz`. Configure `governanca/extension/src/background/config.js` com a URL pública deste serviço quando a implantação estiver pronta. Identidade, investigações e migrações pertencem à Governança, com banco próprio; não dependa das tabelas nem do processo do Maximus. Ele não encaminha prompts para o Codex.
+
+## Atualizar o servidor com desarquivamento de instalações
+
+Com o serviço parado e `GOVERNANCA_DATABASE_URL` definido para o banco da Governança, execute na raiz do repositório:
+
+```sh
+python -m alembic -c governanca/alembic.ini upgrade head
+python -c "from governanca.server.capture_app.db import migrate_postgres; from governanca.server.capture_app.settings import get_settings; migrate_postgres(get_settings())"
+```
+
+A segunda instrução atualiza o esquema de captura para `1.5`, permitindo o evento de auditoria `machine_unarchived`. Execute-a antes de reiniciar o serviço. A migração preserva os registros e índices existentes.
+
+No portal, abra **Saúde da extensão**, marque **Mostrar instalações arquivadas** e clique em **Desarquivar** na instalação desejada. Confirme a restauração. A ação exige governança na mesma organização e registra o responsável na auditoria. O identificador, a chave, o vínculo e o histórico são mantidos. A extensão precisa conservar a chave original. A ação não altera a pausa de captura nem simula um novo sinal de atividade.
+
+Se precisar voltar à versão anterior da aplicação após atualizar um banco `1.4`, mantenha o esquema `1.5`. Ele continua aceitando os eventos antigos e preserva a auditoria de desarquivamento.

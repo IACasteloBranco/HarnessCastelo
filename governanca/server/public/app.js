@@ -30,11 +30,9 @@ async function api(url, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 function errorMessage(error) { $('message').textContent = error.message; }
-let activeCase = null;
 let temporaryPassword = '';
 let accountOperationVersion = 0;
 let detailVersion = 0;
-let interactionVersion = 0;
 let analyticsVersion = 0;
 let activityVersion = 0;
 let machineHealthVersion = 0;
@@ -45,10 +43,17 @@ let activePolicyVersion = 0;
 let tvRefreshTimer = null;
 let tvHasData = false;
 let tvInteractionVersion = 0;
-function clearDetail() { detailVersion++; $('detail').replaceChildren(); }
-for (const [id, page] of [['nav-overview', 'overview'], ['nav-health', 'health'], ['nav-policies', 'policies']]) {
+let collaboratorSearchVersion = 0;
+let collaboratorCursor = null;
+let collaboratorSearchText = '';
+let selectedCollaborator = null;
+let interactionSearchVersion = 0;
+let interactionCursor = null;
+function clearInteractionDetail() { detailVersion++; $('interaction-detail').replaceChildren(); }
+for (const [id, page] of [['nav-overview', 'overview'], ['nav-interactions', 'interactions'],
+  ['nav-health', 'health'], ['nav-policies', 'policies']]) {
   $(id).addEventListener('click', () => {
-    for (const target of ['overview', 'health', 'policies']) {
+    for (const target of ['overview', 'interactions', 'health', 'policies']) {
       $(`page-${target}`).hidden = target !== page;
       const tab = $(`nav-${target}`);
       if (target === page) tab.setAttribute('aria-current', 'page');
@@ -63,27 +68,6 @@ function formatDate(value) {
   return Number.isNaN(date.getTime()) ? String(value ?? '') : new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
   }).format(date);
-}
-function rows(id, items, fields) {
-  const target = $(id);
-  target.replaceChildren();
-  for (const item of items) {
-    const row = document.createElement('li');
-    for (const [field, label] of fields) {
-      const cell = document.createElement('span');
-      cell.textContent = field === 'received_at' ? formatDate(item[field]) : String(item[field] ?? '');
-      cell.dataset.label = label;
-      row.append(cell);
-    }
-    if (id === 'interactions' && activeCase && activeCase.target_employee_code === item.employee_id) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = 'Ver detalhe';
-      button.addEventListener('click', () => detail(item.interaction_id));
-      row.append(button);
-    }
-    target.append(row);
-  }
 }
 function departmentRows(items) {
   const target = $('departments');
@@ -107,60 +91,10 @@ function departmentRows(items) {
     target.append(row);
   }
 }
-async function detail(interactionId) {
-  clearDetail();
-  const version = detailVersion;
-  const investigationId = activeCase?.id;
-  if (!investigationId) return;
-  try {
-    const result = await api(`/api/capture/v1/interactions/${encodeURIComponent(interactionId)}?investigation_id=${encodeURIComponent(investigationId)}`);
-    if (version !== detailVersion || activeCase?.id !== investigationId || $('portal-screen').hidden) return;
-    $('detail').append(contentBlock('Prompt', result.prompt?.text),
-      ...(result.responses || []).map((response, index) => contentBlock(`Resposta ${index + 1}`, response.text)));
-  } catch (error) { errorMessage(error); }
-}
-async function investigations() {
-  try {
-    const result = await api('/api/governance/investigations');
-    if ($('portal-screen').hidden) return;
-    const target = $('investigations');
-    target.replaceChildren();
-    const cases = result.investigations || [];
-    if (!cases.some(item => item.id === activeCase?.id && item.can_use && item.target_employee_code &&
-      Date.parse(item.expires_at) > Date.now())) {
-      activeCase = null;
-      clearDetail();
-      $('active-case').textContent = 'Nenhuma investigação ativa.';
-    }
-    $('export-interactions').hidden = !activeCase?.can_use || !activeCase.target_employee_code ||
-      Date.parse(activeCase.expires_at) <= Date.now();
-    for (const item of cases) {
-      const row = document.createElement('li');
-      const description = document.createElement('span');
-      description.textContent = `${item.purpose} · ${item.status} · colaborador ${item.target_employee_code || 'não definido'} · solicitante ${item.requested_by} · expira ${item.expires_at || '—'}`;
-      row.append(description);
-      if (item.can_use && item.target_employee_code && Date.parse(item.expires_at) > Date.now()) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = 'Usar acesso';
-        button.addEventListener('click', async () => {
-          activeCase = item;
-          clearDetail();
-          $('active-case').textContent = `Acesso ativo para ${item.target_employee_code} até ${item.expires_at}.`;
-          $('export-interactions').hidden = false;
-          await interactions();
-        });
-        row.append(button);
-      }
-      target.append(row);
-    }
-  } catch (error) { errorMessage(error); }
-}
 async function accountDepartments() {
   try {
     const result = await api('/api/auth/governance/departments');
-    for (const [id, firstLabel] of [['account-department', 'Selecione um departamento'],
-      ['department-code', 'Todos']]) {
+    for (const [id, firstLabel] of [['account-department', 'Selecione um departamento']]) {
       const select = $(id);
       select.replaceChildren();
       const first = document.createElement('option');
@@ -176,30 +110,160 @@ async function accountDepartments() {
     }
   } catch (error) { errorMessage(error); }
 }
-function periodParams() {
-  const params = new URLSearchParams();
-  for (const [id, key] of [['from-date', 'from'], ['to-date', 'to']]) {
-    if ($(id).value) params.set(key, new Date(`${$(id).value}Z`).toISOString());
-  }
-  if (params.has('from') && params.has('to') && params.get('from') >= params.get('to')) {
+function interactionSearchBody(loadMore) {
+  const body = {};
+  const query = $('interaction-query').value.trim();
+  const platform = $('interaction-platform').value;
+  const start = $('interaction-from').value;
+  const end = $('interaction-to').value;
+  if (query.length === 1) throw Error('Digite pelo menos 2 caracteres para pesquisar no conteúdo.');
+  if (query) body.query = query;
+  if (platform) body.platform = platform;
+  if (start) body.start = new Date(`${start}Z`).toISOString();
+  if (end) body.end = new Date(`${end}Z`).toISOString();
+  if (body.start && body.end && body.start >= body.end) {
     throw Error('O início deve ser anterior ao fim.');
   }
-  return params;
+  if (loadMore && interactionCursor) body.cursor = interactionCursor;
+  return body;
+}
+function collaboratorResult(item) {
+  const row = document.createElement('li');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'collaborator-result';
+  button.textContent = `${item.display_name} · ${item.employee_code} · ${item.department_name}`;
+  button.addEventListener('click', () => selectCollaborator(item));
+  row.append(button);
+  return row;
+}
+async function searchCollaborators(loadMore = false) {
+  const query = $('collaborator-query').value.trim();
+  if (query.length < 2) return;
+  const version = ++collaboratorSearchVersion;
+  const append = loadMore && query === collaboratorSearchText && collaboratorCursor;
+  try {
+    if (!append) {
+      collaboratorCursor = null;
+      $('collaborators').replaceChildren();
+    }
+    const params = new URLSearchParams({q: query, limit: '25'});
+    if (append) {
+      params.set('after_name', collaboratorCursor.display_name);
+      params.set('after_code', collaboratorCursor.employee_code);
+    }
+    const result = await api(`/api/capture/v1/admin/analytics/collaborators?${params}`);
+    if (version !== collaboratorSearchVersion || $('portal-screen').hidden) return;
+    for (const item of result.items || []) $('collaborators').append(collaboratorResult(item));
+    collaboratorSearchText = query;
+    collaboratorCursor = result.next_cursor;
+    const displayed = $('collaborators').children.length;
+    $('collaborator-count').textContent = result.items?.length
+      ? `${displayed} colaboradores encontrados${result.next_cursor ? ' até agora.' : '.'}`
+      : 'Nenhum colaborador encontrado.';
+    $('collaborator-load-more').hidden = !result.next_cursor;
+  } catch (error) { errorMessage(error); }
+}
+async function selectCollaborator(item) {
+  selectedCollaborator = item;
+  $('selected-collaborator').hidden = false;
+  $('selected-collaborator-title').textContent = `${item.display_name} · ${item.employee_code} · ${item.department_name}`;
+  $('export-collaborator').href = `/api/capture/v1/admin/analytics/collaborators/${encodeURIComponent(item.employee_code)}/export`;
+  $('export-collaborator').hidden = false;
+  $('interaction-search-form').reset();
+  $('collaborator-interactions').replaceChildren();
+  $('interaction-count').textContent = '';
+  $('interaction-load-more').hidden = true;
+  interactionCursor = null;
+  clearInteractionDetail();
+  await searchCollaboratorInteractions();
+}
+function renderCollaboratorInteraction(item) {
+  const row = document.createElement('li');
+  for (const [value, label] of [[item.platform, 'Plataforma'], [item.status, 'Status'],
+    [formatDate(item.received_at), 'Recebido']]) {
+    const cell = document.createElement('span');
+    cell.textContent = String(value ?? '');
+    cell.dataset.label = label;
+    row.append(cell);
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Ver prompt e respostas';
+  button.addEventListener('click', () => interactionDetail(item.interaction_id));
+  row.append(button);
+  return row;
+}
+async function searchCollaboratorInteractions(loadMore = false) {
+  if (!selectedCollaborator || loadMore && !interactionCursor) return;
+  const version = ++interactionSearchVersion;
+  try {
+    if (!loadMore) {
+      interactionCursor = null;
+      $('collaborator-interactions').replaceChildren();
+      $('interaction-count').textContent = '';
+      $('interaction-load-more').hidden = true;
+      clearInteractionDetail();
+    }
+    const body = interactionSearchBody(loadMore);
+    const result = await api(`/api/capture/v1/admin/analytics/collaborators/${encodeURIComponent(selectedCollaborator.employee_code)}/interactions/search`, {
+      method: 'POST', body: JSON.stringify(body),
+    });
+    if (version !== interactionSearchVersion || $('portal-screen').hidden) return;
+    if (!loadMore) {
+      $('collaborator-interactions').replaceChildren();
+      clearInteractionDetail();
+    }
+    for (const item of result.items || []) $('collaborator-interactions').append(renderCollaboratorInteraction(item));
+    interactionCursor = result.next_cursor;
+    $('interaction-count').textContent = $('collaborator-interactions').children.length
+      ? `${$('collaborator-interactions').children.length} interações carregadas.`
+      : 'Nenhuma interação corresponde aos filtros.';
+    $('interaction-load-more').hidden = !interactionCursor;
+  } catch (error) { errorMessage(error); }
+}
+async function interactionDetail(interactionId) {
+  clearInteractionDetail();
+  const version = detailVersion;
+  const employeeCode = selectedCollaborator?.employee_code;
+  if (!employeeCode) return;
+  try {
+    const result = await api(`/api/capture/v1/admin/analytics/collaborators/${encodeURIComponent(employeeCode)}/interactions/${encodeURIComponent(interactionId)}`);
+    if (version !== detailVersion || selectedCollaborator?.employee_code !== employeeCode || $('portal-screen').hidden) return;
+    $('interaction-detail').append(contentBlock('Prompt', result.prompt?.text),
+      ...(result.responses || []).map((answer, index) => contentBlock(`Resposta ${index + 1}`, answer.text)));
+  } catch (error) { errorMessage(error); }
+}
+function resetInteractionPage() {
+  collaboratorSearchVersion++;
+  interactionSearchVersion++;
+  selectedCollaborator = null;
+  interactionCursor = null;
+  collaboratorCursor = null;
+  collaboratorSearchText = '';
+  $('collaborator-query').value = '';
+  $('collaborator-count').textContent = '';
+  $('collaborators').replaceChildren();
+  $('collaborator-load-more').hidden = true;
+  $('selected-collaborator').hidden = true;
+  $('export-collaborator').hidden = true;
+  $('export-collaborator').href = '#';
+  $('collaborator-interactions').replaceChildren();
+  $('interaction-count').textContent = '';
+  $('interaction-load-more').hidden = true;
+  clearInteractionDetail();
 }
 async function analytics() {
   const version = ++analyticsVersion;
   try {
-    const params = periodParams();
-    const period = params.size ? `?${params}` : '';
     const [summary, departments] = await Promise.all([
-      api(`/api/capture/v1/admin/analytics/summary${period}`),
-      api(`/api/capture/v1/admin/analytics/departments${period}`),
+      api('/api/capture/v1/admin/analytics/summary'),
+      api('/api/capture/v1/admin/analytics/departments'),
     ]);
     if (version !== analyticsVersion || $('portal-screen').hidden) return;
     $('summary-interactions').textContent = new Intl.NumberFormat('pt-BR').format(summary.totals.interactions);
     $('summary-responses').textContent = new Intl.NumberFormat('pt-BR').format(summary.totals.responses);
     departmentRows(departments.departments);
-    await interactions();
   } catch (error) { errorMessage(error); }
 }
 async function activityAnalytics() {
@@ -273,7 +337,14 @@ async function machineHealth() {
         button.textContent = 'Arquivar';
         button.addEventListener('click', () => archiveInstallation(item.installation_id, item.person_name));
         actionCell.append(button);
-      } else if (state === 'revoked') actionCell.textContent = 'Arquivada';
+      } else if (state === 'revoked') {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'installation-action';
+        button.textContent = 'Desarquivar';
+        button.addEventListener('click', () => unarchiveInstallation(item.installation_id, item.person_name));
+        actionCell.append(button);
+      }
       else actionCell.textContent = '—';
       row.append(actionCell);
       rows.append(row);
@@ -297,6 +368,13 @@ async function archiveInstallation(installationId, personName) {
   if (!installationId || !confirm(`Confirme apenas se esta instalação estiver ociosa de propósito. Arquivar a instalação de ${personName || 'colaborador não identificado'} revoga o acesso à captura; os registros históricos serão mantidos.`)) return;
   try {
     await api(`/api/capture/v1/admin/machines/${encodeURIComponent(installationId)}/archive`, {method: 'POST'});
+    await machineHealth();
+  } catch (error) { errorMessage(error); }
+}
+async function unarchiveInstallation(installationId, personName) {
+  if (!installationId || !confirm(`Desarquivar a instalação de ${personName || 'colaborador não identificado'}? Isso restaura o acesso à captura com a chave original; o histórico será mantido.`)) return;
+  try {
+    await api(`/api/capture/v1/admin/machines/${encodeURIComponent(installationId)}/unarchive`, {method: 'POST'});
     await machineHealth();
   } catch (error) { errorMessage(error); }
 }
@@ -553,20 +631,6 @@ async function tvInteractions(departmentCode = '') {
   }
   $('tv-content-status').textContent = `${result.items.length} interações recebidas nos últimos 2 dias.`;
 }
-async function interactions() {
-  const version = ++interactionVersion;
-  try {
-    const params = periodParams();
-    for (const [input, key] of [['department-code', 'department_code'], ['employee-id', 'employee_id'],
-      ['platform', 'platform']]) {
-      if ($(input).value.trim()) params.set(key, $(input).value.trim());
-    }
-    const result = await api(`/api/capture/v1/admin/analytics/interactions${params.size ? `?${params}` : ''}`);
-    if (version !== interactionVersion || $('portal-screen').hidden) return;
-    rows('interactions', result.items, [['person_name', 'Pessoa'], ['department_name', 'Departamento'], ['platform', 'Plataforma'], ['status', 'Status'], ['received_at', 'Recebido']]);
-    $('interaction-count').textContent = `${result.total} interações`;
-  } catch (error) { errorMessage(error); }
-}
 async function session() {
   try {
     const me = await api('/api/auth/me');
@@ -585,7 +649,6 @@ async function session() {
         show('portal');
         await analytics();
         await activityAnalytics();
-        await investigations();
         await accountDepartments();
       }
     }
@@ -608,42 +671,28 @@ $('login-form').addEventListener('submit', async event => {
 $('policy-form').addEventListener('submit', savePolicy);
 $('heartbeat-settings-form').addEventListener('submit', saveHeartbeatSettings);
 $('show-archived-installations').addEventListener('change', () => { void machineHealth(); });
-$('search-form').addEventListener('submit', async event => {
+$('collaborator-search-form').addEventListener('submit', event => {
   event.preventDefault();
-  clearDetail();
-  await analytics();
+  selectedCollaborator = null;
+  $('selected-collaborator').hidden = true;
+  $('collaborator-load-more').hidden = true;
+  $('collaborator-count').textContent = '';
+  $('collaborators').replaceChildren();
+  collaboratorCursor = null;
+  collaboratorSearchText = '';
+  void searchCollaborators();
 });
-$('investigation-form').addEventListener('submit', async event => {
+$('collaborator-load-more').addEventListener('click', () => { void searchCollaborators(true); });
+$('interaction-search-form').addEventListener('submit', event => {
   event.preventDefault();
-  try {
-    activeCase = await api('/api/governance/investigations', { method: 'POST', body: JSON.stringify({
-      employee_code: $('investigation-employee-code').value.trim(),
-    }) });
-    clearDetail();
-    $('active-case').textContent = `Acesso registrado para ${activeCase.target_employee_code} até ${activeCase.expires_at}.`;
-    $('export-interactions').hidden = false;
-    $('investigation-form').reset();
-    await investigations();
-    await interactions();
-  } catch (error) { errorMessage(error); }
+  interactionCursor = null;
+  void searchCollaboratorInteractions();
 });
-$('export-interactions').addEventListener('click', async () => {
-  if (!activeCase?.target_employee_code) return;
-  const url = `/api/capture/v1/employees/${encodeURIComponent(activeCase.target_employee_code)}/export?investigation_id=${encodeURIComponent(activeCase.id)}`;
-  try {
-    const response = await fetch(url, {credentials: 'same-origin'});
-    if (!response.ok) throw Error((await response.json()).detail || 'Falha na exportação.');
-    const blob = await response.blob();
-    const link = document.createElement('a');
-    const objectUrl = URL.createObjectURL(blob);
-    link.href = objectUrl;
-    link.download = `interacoes-${activeCase.target_employee_code}.json`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
-  } catch (error) { errorMessage(error); }
-});
+$('interaction-query').addEventListener('input', () => { $('interaction-load-more').hidden = true; });
+$('interaction-platform').addEventListener('change', () => { $('interaction-load-more').hidden = true; });
+$('interaction-from').addEventListener('change', () => { $('interaction-load-more').hidden = true; });
+$('interaction-to').addEventListener('change', () => { $('interaction-load-more').hidden = true; });
+$('interaction-load-more').addEventListener('click', () => { void searchCollaboratorInteractions(true); });
 $('account-form').addEventListener('submit', async event => {
   event.preventDefault();
   const version = ++accountOperationVersion;
@@ -698,14 +747,12 @@ $('logout').addEventListener('click', async () => {
   try {
     await api('/api/auth/logout', { method: 'POST' });
     accountOperationVersion++;
-    activeCase = null;
-    interactionVersion++;
+    resetInteractionPage();
     analyticsVersion++;
     activityVersion++;
     backupStatusVersion++;
     policyCatalogVersion++;
-    clearDetail();
-    for (const id of ['summary', 'summary-interactions', 'summary-responses', 'interaction-count', 'active-case', 'message', 'activity-interactions',
+    for (const id of ['summary', 'summary-interactions', 'summary-responses', 'message', 'activity-interactions',
       'activity-complete', 'activity-incomplete', 'activity-last-event', 'activity-updated']) $(id).textContent = '';
     machineHealthVersion++;
     heartbeatSettingsVersion++;
@@ -716,7 +763,7 @@ $('logout').addEventListener('click', async () => {
     $('heartbeat-interval-hours').value = '';
     $('heartbeat-stale-hours').value = '';
     $('heartbeat-settings-status').textContent = '';
-    for (const id of ['departments', 'interactions', 'investigations']) $(id).replaceChildren();
+    for (const id of ['departments']) $(id).replaceChildren();
     temporaryPassword = '';
     $('account-result').textContent = '';
     $('copy-temporary-password').hidden = true;
