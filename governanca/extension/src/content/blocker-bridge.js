@@ -400,6 +400,18 @@
       });
       return;
     }
+    if (event.data.phase === 'conversation_delete_blocked') {
+      const platformName = platform?.claude ? 'claude_web' : 'chatgpt_web';
+      if (event.data.platform !== platformName ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(event.data.eventId || '')) return;
+      chrome.runtime.sendMessage({type: 'conversation_delete_attempt',
+        eventId: event.data.eventId, platform: platformName}).then(result => {
+        showNotice(result?.ok && result.data?.recorded
+          ? 'A exclusão da conversa foi bloqueada e registrada para a Governança.'
+          : 'A exclusão da conversa foi bloqueada; não foi possível registrar o alerta para a Governança.', true);
+      }).catch(() => showNotice('A exclusão da conversa foi bloqueada; não foi possível registrar o alerta para a Governança.', true));
+      return;
+    }
     if (event.data.phase === 'network_blocked') {
       const reason = ['expired', 'backend_unavailable', 'capture_unavailable',
         'extension_mismatch', 'extension_unavailable'].includes(event.data.reason)

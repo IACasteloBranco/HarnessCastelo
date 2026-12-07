@@ -11,7 +11,7 @@ const PLATFORM_BY_ORIGIN = new Map([
 ]);
 const BLOCKER_PROTOCOL_VERSION = 2; // Bump only for incompatible blocker-message changes.
 const POLICY_ENGINE_VERSION = '0.1.3';
-const PRIVACY_NOTICE_VERSION = '2026-11-16.1';
+const PRIVACY_NOTICE_VERSION = '2026-12-07.1';
 const LOCAL_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 const policyPorts = new Set();
 const policyPortProtocols = new WeakMap();
@@ -341,7 +341,8 @@ async function sendToApi(path, options = {}) {
     (method === 'POST' && /^\/v1\/machines\/[0-9a-f-]{36}\/health$/i.test(path)) ||
     (method === 'POST' && /^\/v1\/machines\/[0-9a-f-]{36}\/assignment-request$/i.test(path)) ||
     (method === 'POST' && (path === '/v1/stream-captures' || path === '/v1/artifact-metadata' ||
-      path === '/v1/interactions' || /^\/v1\/interactions\/[0-9a-f-]{36}\/response$/i.test(path)));
+      path === '/v1/interactions' || path === '/v1/conversation-delete-attempts' ||
+      /^\/v1\/interactions\/[0-9a-f-]{36}\/response$/i.test(path)));
   const signedHeaders = signed ? await machineHeaders(apiPath, method, bodyText) : {};
   const response = await fetch(`${API}${apiPath}`, {
     ...requestOptions,
@@ -851,6 +852,18 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
           'extension_mismatch', 'extension_unavailable'].includes(message.reason)
           ? message.reason : null});
       return {blocked: true};
+    }
+    if (page && message.type === 'conversation_delete_attempt') {
+      const platform = platformForSender(sender);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(message.eventId || '') ||
+          message.platform !== platform) throw new Error('Tentativa de exclusão inválida.');
+      if (!(await captureReadiness()).privacy_accepted) return {recorded: false};
+      const {installationId} = await chrome.storage.local.get('installationId');
+      await sendToApi('/v1/conversation-delete-attempts', {method: 'POST', body: JSON.stringify({
+        event_id: message.eventId, device_installation_id: installationId,
+        platform, occurred_at: new Date().toISOString(),
+      })});
+      return {recorded: true};
     }
     throw new Error('Origem ou operação inválida.');
   })().then(data => reply({ok: true, data})).catch(async error => {

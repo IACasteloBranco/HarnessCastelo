@@ -295,6 +295,22 @@ class ResponseAccepted(BaseModel):
     duplicate: bool = False
 
 
+class ConversationDeleteAttemptCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: UUID
+    device_installation_id: UUID
+    platform: Literal["chatgpt_web", "claude_web"]
+    occurred_at: datetime
+
+    @field_validator("occurred_at")
+    @classmethod
+    def require_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("occurred_at must include a timezone")
+        return value.astimezone(timezone.utc)
+
+
 class StreamCaptureAccepted(BaseModel):
     capture_id: UUID
     status: Literal["stored"]

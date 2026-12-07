@@ -6,7 +6,7 @@ O Maximus legado está em [`maximus/`](maximus/README.md). Seu código continua 
 
 A extensão de governança que captura conversas do ChatGPT e do Claude está em [`governanca/extension/`](governanca/extension/README.md); sua API ainda roda integrada ao gateway legado.
 
-Para retomar o MVP em outra máquina, leia o [estado atual e roteiro de continuidade](docs/HANDOFF.md). O frontend completo está em [`frontend/public/`](frontend/public/) e seu funcionamento está descrito no [README do frontend](frontend/README.md).
+Para retomar o MVP em outra máquina, leia o [estado atual e roteiro de continuidade](docs/HANDOFF.md). O frontend completo está em [`maximus/frontend/public/`](maximus/frontend/public/) e seu funcionamento está descrito no [README do frontend](maximus/frontend/README.md).
 
 ## Banco local no Windows
 
@@ -36,7 +36,7 @@ Get-Content .env | ForEach-Object {
     if ($_ -match '^([^#=]+)=(.*)$') { Set-Item "Env:$($matches[1])" $matches[2] }
 }
 python -m alembic upgrade head
-python -m backend.scripts.import_legacy
+python -m maximus.backend.scripts.import_legacy
 ```
 
 O importador preserva as chaves atuais e deixa os arquivos JSON no disco. Ele pode ser executado novamente; conflitos interrompem a transação em vez de substituir tokens existentes.
@@ -46,7 +46,7 @@ O importador preserva as chaves atuais e deixa os arquivos JSON no disco. Ele po
 No mesmo terminal, inicie o proxy:
 
 ```powershell
-python -m gateway.serve
+python -m maximus.gateway.serve
 ```
 
 Em outro PowerShell, confira a conexão com o banco:
@@ -60,21 +60,21 @@ O client key atual continua válido após a importação. O proxy guarda cada re
 Para criar uma credencial OAuth adicional pelo navegador e uma chave de proxy:
 
 ```powershell
-python -m backend.scripts.create_auth novo-usuario
-python -m backend.scripts.gen_key novo-usuario
+python -m maximus.backend.scripts.create_auth novo-usuario
+python -m maximus.backend.scripts.gen_key novo-usuario
 ```
 
 Se o mesmo usuário tiver mais de uma conta OAuth, informe um `credential_id` diferente:
 
 ```powershell
-python -m backend.scripts.create_auth novo-usuario conta-secundaria
-python -m backend.scripts.gen_key conta-secundaria
+python -m maximus.backend.scripts.create_auth novo-usuario conta-secundaria
+python -m maximus.backend.scripts.gen_key conta-secundaria
 ```
 
 Para revogar um usuário e suas contas/chaves:
 
 ```powershell
-python -m backend.scripts.revoke_user novo-usuario
+python -m maximus.backend.scripts.revoke_user novo-usuario
 ```
 
 ## Identidade interna do colaborador
@@ -82,25 +82,25 @@ python -m backend.scripts.revoke_user novo-usuario
 A identidade interna usa tabelas próprias e não altera os usuários OAuth ou as chaves do proxy. Depois de aplicar `python -m alembic upgrade head`, o operador cria a empresa, seus departamentos e as contas internas por comandos locais:
 
 ```powershell
-python -m backend.scripts.provision organization EMPRESA "Minha Empresa"
-python -m backend.scripts.provision department EMPRESA CONTABIL "Contabilidade"
-python -m backend.scripts.provision employee EMPRESA COLAB001 --department CONTABIL
-python -m backend.scripts.provision employee EMPRESA AUD001 --role auditor --department CONTABIL
-python -m backend.scripts.provision employee EMPRESA GOV001 --role governance
-python -m backend.scripts.provision employee EMPRESA GOV002 --role governance
+python -m maximus.backend.scripts.provision organization EMPRESA "Minha Empresa"
+python -m maximus.backend.scripts.provision department EMPRESA CONTABIL "Contabilidade"
+python -m maximus.backend.scripts.provision employee EMPRESA COLAB001 --department CONTABIL
+python -m maximus.backend.scripts.provision employee EMPRESA AUD001 --role auditor --department CONTABIL
+python -m maximus.backend.scripts.provision employee EMPRESA GOV001 --role governance
+python -m maximus.backend.scripts.provision employee EMPRESA GOV002 --role governance
 ```
 
 O comando de criação imprime uma senha temporária uma vez. Entregue-a ao colaborador por um canal interno apropriado. Para recuperar o acesso ou desativar uma conta, use:
 
 ```powershell
-python -m backend.scripts.provision reset-password COLAB001
-python -m backend.scripts.provision disable COLAB001
+python -m maximus.backend.scripts.provision reset-password COLAB001
+python -m maximus.backend.scripts.provision disable COLAB001
 ```
 
 Para carregar a lista inicial de departamentos e colaboradores da planilha da Castelo Branco em um banco sem organizações, aplique as migrações e execute:
 
 ```powershell
-python -m backend.scripts.import_directory "Códigos dos departamentos.xlsx"
+python -m maximus.backend.scripts.import_directory "Códigos dos departamentos.xlsx"
 ```
 
 O importador valida toda a planilha antes de escrever, cria a organização `CASTELO`, os departamentos e os colaboradores em uma transação e grava as senhas temporárias em `.tmp/senhas-colaboradores.csv`. Entregue cada senha por um canal interno e guarde esse arquivo fora de qualquer pasta pública. O banco guarda códigos e departamentos, sem os nomes da planilha. O importador recusa um banco que já tenha uma organização e não substitui contas existentes.
@@ -112,10 +112,10 @@ O login interno fica em `POST /api/auth/login`, com JSON `{"employee_code":"COLA
 Após a migração, o operador cria a credencial sem token e designa o colaborador que fará a conexão. Depois pode atribuí-la a outras contas internas. Os códigos de colaborador continuam separados do ID do dono OAuth:
 
 ```powershell
-python -m backend.scripts.shared_oauth create DONO_OAUTH CONTA01 COLAB001 --rpm 60 --daily 500
-python -m backend.scripts.shared_oauth assign CONTA01 COLAB002
-python -m backend.scripts.shared_oauth unassign CONTA01 COLAB002
-python -m backend.scripts.shared_oauth connector CONTA01 COLAB003
+python -m maximus.backend.scripts.shared_oauth create DONO_OAUTH CONTA01 COLAB001 --rpm 60 --daily 500
+python -m maximus.backend.scripts.shared_oauth assign CONTA01 COLAB002
+python -m maximus.backend.scripts.shared_oauth unassign CONTA01 COLAB002
+python -m maximus.backend.scripts.shared_oauth connector CONTA01 COLAB003
 ```
 
 O comando `connector` também designa o responsável por uma credencial OAuth já importada. Com a senha interna definitiva e sessão ativa, esse responsável consulta `GET /api/oauth/credentials` e chama `POST /api/oauth/credentials/CONTA01/start` com `Origin` da aplicação. A resposta traz `connection_id` e `authorize_url`; a interface abre a URL no navegador. O OAuth Codex atual redireciona para `http://localhost:1455/auth/callback`. Após o redirecionamento, a interface pede ao responsável que cole a URL completa, mesmo que a página local não abra, e envia `{"callback_url":"..."}` a `POST /api/oauth/connections/CONNECTION_ID/complete`. O estado expira em dez minutos e só pode ser usado uma vez pela mesma sessão. Para renovar a conexão, inicie outro fluxo; uma conta OAuth diferente da já vinculada é recusada.
@@ -173,7 +173,7 @@ O responsável pela governança consulta metadados em `GET /api/governance/findi
 Cada achado de alta confiança cria um alerta pendente na mesma transação do run. O processo de envio usa SMTP com TLS implícito e precisa destas variáveis protegidas: `GOVERNANCE_ALERT_EMAIL`, `ALERT_SMTP_HOST`, `ALERT_SMTP_FROM` e, se o servidor exigir login, `ALERT_SMTP_USERNAME` e `ALERT_SMTP_PASSWORD`. `ALERT_SMTP_PORT` usa 465 por padrão. Depois de configurar as variáveis no ambiente do serviço, execute o processo separado:
 
 ```bash
-.venv/bin/python -m backend.scripts.deliver_alerts --loop
+.venv/bin/python -m maximus.backend.scripts.deliver_alerts --loop
 ```
 
 Sem `--loop`, o comando processa um alerta pendente e termina. O processo contínuo consulta a fila a cada cinco segundos quando ela está vazia. Falhas de SMTP deixam o alerta no PostgreSQL e programam outra tentativa; o chat não aguarda o e-mail. O e-mail contém somente a categoria e a rota protegida do run. Uma queda após a aceitação pelo SMTP e antes do registro de sucesso pode causar um envio repetido. A remoção dos dados brutos e dos achados após 90 dias pertence à fase 5.
@@ -195,7 +195,7 @@ O backend exige `input` como lista e `stream: true`:
 
 - `TOKEN_ENCRYPTION_KEY` criptografa os tokens OAuth antes de gravá-los no PostgreSQL.
 - As chaves de cliente são guardadas somente como hashes.
-- Os prompts e dados completos dos eventos de resposta ficam no banco por até 90 dias. Agende diariamente `python -m backend.scripts.retain` com `DATABASE_URL` configurada. O comando consolida métricas diárias antes de apagar runs vencidos, eventos, achados e alertas associados na mesma transação; repeti-lo não duplica métricas. Agregados expiram após 12 meses. O agendamento e seus logs pertencem à infraestrutura de implantação.
+- Os prompts e dados completos dos eventos de resposta ficam no banco por até 90 dias. A rotina diária versionada está em `maximus/deploy/systemd`; valide com `python -m maximus.backend.scripts.retain --expected-database <nome-do-banco> --dry-run` antes de habilitar o timer. A rotina consolida métricas diárias e remove runs vencidos em lotes transacionais; runs antigos ainda `open` ficam preservados para recuperação ou revisão manual. Agregados expiram após 12 meses.
 - A governança consulta `GET /api/governance/reports/daily?start=AAAA-MM-DD&end=AAAA-MM-DD` e exporta o mesmo JSON em `/api/governance/reports/daily/export`. O relatório combina dados recentes com agregados arquivados e não contém identidade de colaborador.
 - A migração `0006_retention_aggregates` remove cópias de turnos anteriores das requisições de chat já armazenadas; novos runs também guardam só o turno corrente, enquanto o contexto completo continua sendo enviado ao upstream. Faça backup antes de aplicar essa migração em qualquer base persistente.
 - `.env`, os registros JSON locais e os arquivos OAuth locais são ignorados pelo Git.

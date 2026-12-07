@@ -57,6 +57,32 @@ test(`${origin}: bloqueio de rede exige permissão de uso único`, async () => {
 });
 }
 
+test('bloqueia exclusões de conversa no ChatGPT e Claude e emite alerta sem ID da conversa', async () => {
+  for (const [origin, url, init, platform] of [
+    ['https://chatgpt.com', '/backend-api/conversation/11111111-1111-4111-8111-111111111111',
+      {method: 'PATCH', body: JSON.stringify({is_visible: false})}, 'chatgpt_web'],
+    ['https://claude.ai', '/api/organizations/org/chat_conversations/11111111-1111-4111-8111-111111111111',
+      {method: 'DELETE'}, 'claude_web'],
+  ]) {
+    const calls = [];
+    const messages = [];
+    const listeners = new Map();
+    const window = {fetch: (...args) => { calls.push(args); return Promise.resolve({ok: true}); },
+      postMessage: message => messages.push(message),
+      addEventListener: (type, listener) => listeners.set(type, listener)};
+    runInNewContext(mainSource, {window, document: {documentElement: {getAttribute: () => 'allow'}},
+      location: {href: `${origin}/`, origin}, crypto: {randomUUID: () => '00000000-0000-4000-8000-000000000099'},
+      URL, Symbol, Proxy, Reflect, Promise, DOMException, setTimeout, clearTimeout});
+    await assert.rejects(window.fetch(url, init), {name: 'AbortError'});
+    assert.equal(calls.length, 0);
+    assert.deepEqual(JSON.parse(JSON.stringify(messages[0])), {
+      marker: 'governanca-ai-prompt-block-v1', phase: 'conversation_delete_blocked',
+      eventId: '00000000-0000-4000-8000-000000000099', platform,
+    });
+    assert.equal('conversationId' in messages[0], false);
+  }
+});
+
 test('backend indisponível retém o POST da conversa', async () => {
   const calls = [];
   const messages = [];

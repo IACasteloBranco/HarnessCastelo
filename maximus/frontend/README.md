@@ -40,11 +40,11 @@ mkdir -p .tmp
 openssl req -x509 -newkey rsa:2048 -nodes -days 7 \
   -keyout .tmp/dev-key.pem -out .tmp/dev-cert.pem \
   -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
-.venv/bin/python -m uvicorn gateway.main:app --host 127.0.0.1 --port 18443 \
+.venv/bin/python -m uvicorn maximus.gateway.main:app --host 127.0.0.1 --port 18443 \
   --ssl-keyfile .tmp/dev-key.pem --ssl-certfile .tmp/dev-cert.pem
 ```
 
-Abra `https://localhost:18443/` e aceite o certificado local no navegador. Configure o banco e execute as migrações descritas no [README principal](../README.md) antes de entrar. As contas e credenciais continuam sendo criadas e atribuídas pelos comandos do operador. O responsável pela conexão abre a página de autorização em outra aba e cola a URL final de callback no Maximus AI.
+Abra `https://localhost:18443/` e aceite o certificado local no navegador. Configure o banco e execute as migrações descritas no [README principal](../../README.md) antes de entrar. As contas e credenciais continuam sendo criadas e atribuídas pelos comandos do operador. O responsável pela conexão abre a página de autorização em outra aba e cola a URL final de callback no Maximus AI.
 
 O servidor HTTP existente em `127.0.0.1:18080` permanece disponível para clientes de proxy. O login no navegador requer HTTPS; em produção, use um certificado confiável e preserve a mesma origem para a interface e `/api`.
 
@@ -53,22 +53,22 @@ No Windows, execute pelo PowerShell com o ambiente virtual ativo. Gere primeiro 
 ```powershell
 New-Item -ItemType Directory -Force .tmp
 openssl req -x509 -newkey rsa:2048 -nodes -days 7 -keyout .tmp/dev-key.pem -out .tmp/dev-cert.pem -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
-python -m uvicorn gateway.main:app --host 127.0.0.1 --port 18443 --ssl-keyfile .tmp/dev-key.pem --ssl-certfile .tmp/dev-cert.pem
+python -m uvicorn maximus.gateway.main:app --host 127.0.0.1 --port 18443 --ssl-keyfile .tmp/dev-key.pem --ssl-certfile .tmp/dev-cert.pem
 ```
 
-Em outro PowerShell, execute `python frontend/tests/smoke.py`.
+Em outro PowerShell, execute `python maximus/frontend/tests/smoke.py`.
 No Windows, execute pelo PowerShell com o ambiente virtual ativo. Gere primeiro o certificado local com OpenSSL e inicie o gateway:
 
 ```powershell
 New-Item -ItemType Directory -Force .tmp
 openssl req -x509 -newkey rsa:2048 -nodes -days 7 -keyout .tmp/dev-key.pem -out .tmp/dev-cert.pem -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
-python -m uvicorn gateway.main:app --host 127.0.0.1 --port 18443 --ssl-keyfile .tmp/dev-key.pem --ssl-certfile .tmp/dev-cert.pem
+python -m uvicorn maximus.gateway.main:app --host 127.0.0.1 --port 18443 --ssl-keyfile .tmp/dev-key.pem --ssl-certfile .tmp/dev-cert.pem
 ```
 
-Em outro PowerShell, execute `python frontend/tests/smoke.py`.
+Em outro PowerShell, execute `python maximus/frontend/tests/smoke.py`.
 
-Para conferir as telas e os fluxos com respostas simuladas, instale o navegador do Playwright com `python -m playwright install chromium`, deixe o servidor HTTPS ativo e execute `python frontend/tests/smoke.py`. O teste usa o Chromium instalado pelo Playwright e salva capturas no diret?rio tempor?rio do sistema.
+Para conferir as telas e os fluxos com respostas simuladas, instale o navegador do Playwright com `python -m playwright install chromium`, deixe o servidor HTTPS ativo e execute `python maximus/frontend/tests/smoke.py`. O teste usa o Chromium instalado pelo Playwright e salva capturas no diret?rio tempor?rio do sistema.
 
 ## Prévia local sem contas reais
 
-Execute `python -m frontend.dev_preview` e abra `http://localhost:18444/`. Entre com `DEMOCHAT` e `demo12345` para ver o chat, ou com `DEMOGOV` e `demo12345` para ver o console. Saia da primeira conta antes de entrar na outra. A prévia usa apenas dados simulados em memória e não consulta o banco nem envia mensagens à IA. Para testar os dois acessos pelo navegador automatizado, execute `python frontend/tests/preview.py` enquanto a prévia estiver ativa.
+Execute `python -m maximus.frontend.dev_preview` e abra `http://localhost:18444/`. Entre com `DEMOCHAT` e `demo12345` para ver o chat, ou com `DEMOGOV` e `demo12345` para ver o console. Saia da primeira conta antes de entrar na outra. A prévia usa apenas dados simulados em memória e não consulta o banco nem envia mensagens à IA. Para testar os dois acessos pelo navegador automatizado, execute `python maximus/frontend/tests/preview.py` enquanto a prévia estiver ativa.

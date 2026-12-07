@@ -1,0 +1,13 @@
+[Unit]
+Description=Maximus staging retention
+Requires=postgresql.service
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=ia
+Group=ia
+WorkingDirectory=/home/ia/maximus
+EnvironmentFile=/home/ia/maximus/.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/home/ia/maximus/.venv/bin/python -m maximus.backend.scripts.retain --expected-database maximus_staging --execute

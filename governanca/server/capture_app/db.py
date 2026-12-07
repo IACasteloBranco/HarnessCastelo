@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 
 from .settings import Settings
 
-SCHEMA_VERSION = "1.5"
+SCHEMA_VERSION = "1.6"
 
 
 def utc_now() -> datetime:
@@ -100,6 +100,13 @@ def _add_machine_audit_events(db: Any) -> None:
     db.execute(
         """ALTER TABLE privacy_audit ADD CONSTRAINT privacy_audit_event_type_check
            CHECK (event_type IN ('content_read', 'content_read_denied', 'employee_data_deleted', 'machine_archived', 'machine_unarchived'))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS conversation_delete_attempts (
+        event_id TEXT PRIMARY KEY, device_installation_id TEXT NOT NULL REFERENCES machines(installation_id) ON DELETE CASCADE,
+        employee_id TEXT NOT NULL, department_code TEXT NOT NULL,
+        platform TEXT NOT NULL CHECK (platform IN ('chatgpt_web', 'claude_web')),
+        occurred_at TEXT NOT NULL, received_at TEXT NOT NULL)""")
+    db.execute("CREATE INDEX IF NOT EXISTS ix_conversation_delete_attempts_received_at ON conversation_delete_attempts(received_at)")
+    db.execute("CREATE INDEX IF NOT EXISTS ix_conversation_delete_attempts_employee ON conversation_delete_attempts(employee_id, received_at)")
     db.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
                (SCHEMA_VERSION, iso(utc_now())))
 
@@ -127,6 +134,13 @@ def _upgrade_sqlite_machine_audit_events(db: Any) -> None:
         db.execute("CREATE INDEX ix_privacy_audit_occurred_at ON privacy_audit(occurred_at)")
     db.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
                (SCHEMA_VERSION, iso(utc_now())))
+    db.execute("""CREATE TABLE IF NOT EXISTS conversation_delete_attempts (
+        event_id TEXT PRIMARY KEY, device_installation_id TEXT NOT NULL REFERENCES machines(installation_id) ON DELETE CASCADE,
+        employee_id TEXT NOT NULL, department_code TEXT NOT NULL,
+        platform TEXT NOT NULL CHECK (platform IN ('chatgpt_web', 'claude_web')),
+        occurred_at TEXT NOT NULL, received_at TEXT NOT NULL)""")
+    db.execute("CREATE INDEX IF NOT EXISTS ix_conversation_delete_attempts_received_at ON conversation_delete_attempts(received_at)")
+    db.execute("CREATE INDEX IF NOT EXISTS ix_conversation_delete_attempts_employee ON conversation_delete_attempts(employee_id, received_at)")
 
 
 def _add_machine_health_columns(db: Any) -> None:
@@ -143,6 +157,7 @@ def _initialize_postgres(db: Any) -> None:
         required = {
             "machines", "interactions", "responses", "capture_events",
             "stream_captures", "artifact_metadata", "machine_nonces", "privacy_audit",
+            "conversation_delete_attempts",
         }
         existing_tables = {
             row["table_name"] for row in db.execute(
@@ -181,6 +196,9 @@ def _initialize_postgres(db: Any) -> None:
         _create_employee_views(db)
         return
     if "1.4" in applied or "1.3" in applied:
+        _add_machine_audit_events(db)
+        return
+    if "1.5" in applied:
         _add_machine_audit_events(db)
         return
     if "1.2" in applied or "1.1" in applied:
@@ -278,6 +296,12 @@ def _initialize_postgres(db: Any) -> None:
             occurred_at TEXT NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL,
             record_count INTEGER NOT NULL CHECK (record_count >= 0), counts_json TEXT NOT NULL DEFAULT '{}'
         )""",
+        """CREATE TABLE conversation_delete_attempts (
+            event_id TEXT PRIMARY KEY, device_installation_id TEXT NOT NULL REFERENCES machines(installation_id) ON DELETE CASCADE,
+            employee_id TEXT NOT NULL, department_code TEXT NOT NULL,
+            platform TEXT NOT NULL CHECK (platform IN ('chatgpt_web', 'claude_web')),
+            occurred_at TEXT NOT NULL, received_at TEXT NOT NULL
+        )""",
         "CREATE INDEX ix_interactions_received_at ON interactions(received_at)",
         "CREATE INDEX ix_responses_interaction ON responses(interaction_id, received_at)",
         "CREATE INDEX ix_capture_events_interaction ON capture_events(interaction_id, occurred_at)",
@@ -285,12 +309,14 @@ def _initialize_postgres(db: Any) -> None:
         "CREATE INDEX ix_artifact_metadata_received_at ON artifact_metadata(received_at)",
         "CREATE INDEX ix_interactions_analytics_search ON interactions(department_code, employee_id, received_at DESC)",
         "CREATE INDEX ix_privacy_audit_occurred_at ON privacy_audit(occurred_at)",
+        "CREATE INDEX ix_conversation_delete_attempts_received_at ON conversation_delete_attempts(received_at)",
+        "CREATE INDEX ix_conversation_delete_attempts_employee ON conversation_delete_attempts(employee_id, received_at)",
     )
     for statement in statements:
         db.execute(statement)
     _create_employee_views(db)
     now = iso(utc_now())
-    for version in ("0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", SCHEMA_VERSION):
+    for version in ("0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.5", SCHEMA_VERSION):
         db.execute(
             "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?) ON CONFLICT (version) DO NOTHING",
             (version, now),
@@ -314,6 +340,7 @@ def _verify_postgres(db: Any) -> None:
     required = {
         "machines", "interactions", "responses", "capture_events",
         "stream_captures", "artifact_metadata", "machine_nonces", "privacy_audit",
+        "conversation_delete_attempts",
     }
     existing = {
         row["table_name"] for row in db.execute(
@@ -563,6 +590,7 @@ def _clean_expired(db: Any, settings: Settings) -> int:
     cursor = db.execute(f"DELETE FROM interactions WHERE {cutoff}", (retention,))
     db.execute(f"DELETE FROM stream_captures WHERE {cutoff}", (retention,))
     db.execute(f"DELETE FROM artifact_metadata WHERE {cutoff}", (retention,))
+    db.execute(f"DELETE FROM conversation_delete_attempts WHERE {cutoff}", (retention,))
     db.execute(f"DELETE FROM privacy_audit WHERE {audit_cutoff}", (retention,))
     return cursor.rowcount
 
@@ -578,8 +606,8 @@ def record_privacy_audit(db: Any, event_type: str, actor_id: str,
 
 def delete_employee_data(settings: Settings, employee_id: str, actor_id: str) -> dict[str, int]:
     with connect(settings) as db:
-        begin_write(db, "artifact_metadata", "capture_events", "interactions", "machine_nonces",
-                    "machines", "privacy_audit", "responses", "stream_captures")
+        begin_write(db, "artifact_metadata", "capture_events", "conversation_delete_attempts",
+                    "interactions", "machine_nonces", "machines", "privacy_audit", "responses", "stream_captures")
         machines = db.execute(
             "SELECT installation_id FROM machines WHERE employee_id = ? OR requested_employee_id = ?",
             (employee_id, employee_id),
@@ -606,7 +634,7 @@ def delete_employee_data(settings: Settings, employee_id: str, actor_id: str) ->
             f"SELECT COUNT(*) AS count FROM machine_nonces WHERE installation_id IN ({', '.join('?' for _ in machine_ids)})",
             machine_ids,
         ).fetchone()["count"] if machine_ids else 0
-        for table in ("interactions", "stream_captures", "artifact_metadata"):
+        for table in ("interactions", "stream_captures", "artifact_metadata", "conversation_delete_attempts"):
             cursor = db.execute(f"DELETE FROM {table} WHERE {clauses}", values)
             counts[table] = cursor.rowcount
         machine_cursor = db.execute(

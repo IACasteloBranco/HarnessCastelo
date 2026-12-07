@@ -12,6 +12,7 @@ from .analytics import router as analytics_router
 from .db import SCHEMA_VERSION, begin_write, connect, iso, json_dump, record_privacy_audit, utc_now
 from .schemas import (
     ArtifactMetadataCreate,
+    ConversationDeleteAttemptCreate,
     HealthResponse,
     InteractionAccepted,
     InteractionCreate,
@@ -255,6 +256,62 @@ def machine_health(response: Response,
             (scope["organization_code"],),
         ).fetchone()
     return {"items": [dict(row) for row in rows], "heartbeat": dict(heartbeat)}
+
+
+@app.post("/v1/conversation-delete-attempts", status_code=status.HTTP_201_CREATED)
+def record_conversation_delete_attempt(
+    payload: ConversationDeleteAttemptCreate,
+    machine: Machine | None = Depends(require_machine_signature),
+    employee: EmployeeInfo = Depends(require_capture_token),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    if machine is None or str(payload.device_installation_id) != machine.installation_id:
+        raise HTTPException(status_code=403, detail="Installation proof required")
+    event_id = str(payload.event_id)
+    occurred_at = iso(payload.occurred_at)
+    with connect(settings) as db:
+        begin_write(db, "conversation_delete_attempts")
+        existing = db.execute(
+            "SELECT device_installation_id, employee_id, department_code, platform, occurred_at "
+            "FROM conversation_delete_attempts WHERE event_id = ?", (event_id,),
+        ).fetchone()
+        event = (machine.installation_id, employee.code, employee.department_code,
+                 payload.platform, occurred_at)
+        if existing:
+            existing_event = tuple(existing[key] for key in (
+                "device_installation_id", "employee_id", "department_code", "platform", "occurred_at"))
+            if existing_event != event:
+                raise HTTPException(status_code=409, detail="event_id was already used for another event")
+            return {"status": "recorded", "duplicate": True}
+        db.execute(
+            """INSERT INTO conversation_delete_attempts
+               (event_id, device_installation_id, employee_id, department_code, platform, occurred_at, received_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (event_id, *event, iso(utc_now())),
+        )
+    return {"status": "recorded", "duplicate": False}
+
+
+@app.get("/v1/admin/conversation-delete-attempts")
+def conversation_delete_attempts(
+    response: Response,
+    scope: dict = Depends(require_governance_analytics),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    with connect(settings) as db:
+        rows = db.execute(
+            """SELECT COALESCE(e.display_name, e.code) AS person_name, d.name AS department_name,
+                      attempts.platform, attempts.occurred_at
+               FROM conversation_delete_attempts AS attempts
+               JOIN public.employees AS e ON e.code = attempts.employee_id
+               LEFT JOIN public.departments AS d ON d.id = e.department_id
+                   AND d.organization_id = e.organization_id
+               WHERE e.organization_id = (SELECT id FROM public.organizations WHERE code = ?)
+               ORDER BY attempts.received_at DESC LIMIT 50""",
+            (scope["organization_code"],),
+        ).fetchall()
+    return {"items": [dict(row) for row in rows]}
 
 
 @app.post("/v1/admin/machines/{installation_id}/archive")

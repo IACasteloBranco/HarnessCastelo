@@ -45,6 +45,7 @@ async function portal(responses, pathname = '/', confirmResult = true) {
       (url === '/api/auth/governance/departments' ? { departments: [] } :
         url === '/api/auth/governance/backup-status' ? { state: 'unknown', last_success_at: null } :
         url === '/api/capture/v1/admin/machines/health' ? { items: [] } :
+        url === '/api/capture/v1/admin/conversation-delete-attempts' ? { items: [] } :
         url === '/api/auth/governance/heartbeat-settings' ? { interval_hours: 12, stale_after_hours: 72 } :
       url === '/api/auth/governance/policies' ? { extension: { version: '0.1.2', destination: 'not_approved', rules: [], decision_counts: 'local_only', warning_rules: ['R05', 'R06'] },
             server_inspection: { version: 'governanca-2', categories: [] } } : undefined);
@@ -107,6 +108,23 @@ test('governance portal redirects temporary-password sessions to the dedicated h
 test('governance document no longer contains the password-change form', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   assert.doesNotMatch(html, /id="change-form"|Senha temporária|Troca obrigatória/);
+});
+
+test('health page shows metadata-only conversation deletion attempts to Governance', async () => {
+  const p = await portal({
+    '/api/auth/me': { role: 'governance', must_change_password: false },
+    '/api/capture/v1/admin/analytics/summary': { totals: { interactions: 0, responses: 0 } },
+    '/api/capture/v1/admin/analytics/departments': { departments: [] },
+    '/api/capture/v1/admin/machines/health': { items: [] },
+    '/api/capture/v1/admin/conversation-delete-attempts': { items: [{ person_name: 'COL-01',
+      department_name: 'Fiscal', platform: 'claude_web', occurred_at: '2026-12-07T12:30:00Z' }] },
+  });
+  await p.el('nav-health').fire('click');
+  await new Promise(resolve => setImmediate(resolve));
+  const row = p.el('delete-attempt-rows').children[0];
+  assert.deepEqual(row.children.map(cell => cell.children[0]?.textContent || cell.textContent),
+    ['COL-01', 'Fiscal', 'Claude', '07/12/2026, 09:30', 'Bloqueada']);
+  assert.equal(p.el('delete-attempts-empty').hidden, true);
 });
 
 test('collaborator search opens interaction content without an investigation request', async () => {
@@ -302,7 +320,7 @@ test('TV dashboard loads prompts and responses with employee and department', as
 
 test('governance portal uses a new cache key for its application script', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  assert.match(html, /app\.js\?v=20261204-collaborator-export-unarchive/);
+  assert.match(html, /app\.js\?v=20261207-conversation-delete-alert/);
 });
 
 test('governance navigation buttons and pages match the ids used by the app', () => {

@@ -73,6 +73,7 @@ h4 { margin: 1.4rem 0 .6rem; }
 .health-metrics article span { display: block; color: var(--muted); font-size: .83rem; }
 .health-metrics strong { display: block; margin-top: .15rem; color: var(--castelo-navy); font-size: 1.8rem; font-variant-numeric: tabular-nums; }
 .installation-health { margin-top: 1.25rem; }
+.delete-attempts { padding-left: 1rem; border-left: 4px solid var(--castelo-gold); background: #fbfaf6; box-shadow: none; }
 .installation-metrics { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .6rem; margin: .8rem 0 1rem; }
 .installation-metrics article { min-width: 0; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: 9px; background: #f8fafb; }
 .installation-metrics article span { display: block; color: var(--muted); font-size: .76rem; }

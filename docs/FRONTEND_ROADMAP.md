@@ -25,7 +25,7 @@ O chat segue a [referência da área de conversa](<visual-references/Interface c
 
 ## Etapas
 
-As etapas 1 a 3 e a parte de conversas e anexos da etapa 4 estão implementadas em `frontend/public/`. O teste `frontend/tests/smoke.py` usa respostas simuladas da API para conferir chat, reconexão e governança em desktop e celular. TXT, PNG e PDF foram enviados com sucesso à conexão OAuth real; os demais formatos ainda precisam de validação específica.
+As etapas 1 a 3 e a parte de conversas e anexos da etapa 4 estão implementadas em `maximus/frontend/public/`. O teste `maximus/frontend/tests/smoke.py` usa respostas simuladas da API para conferir chat, reconexão e governança em desktop e celular. TXT, PNG e PDF foram enviados com sucesso à conexão OAuth real; os demais formatos ainda precisam de validação específica.
 
 ### 0. Base visual e ambiente de revisão
 

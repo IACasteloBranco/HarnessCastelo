@@ -33,11 +33,16 @@
   }
 
   function visibleCardMetadata(button) {
-    const rawName = button?.getAttribute?.('aria-label')?.trim() || '';
-    if (!rawName || /^(?:remover|remove)\s/i.test(rawName)) return null;
+    const rawName = (button?.getAttribute?.('data-file-name') || button?.querySelector?.('[data-file-name]')?.getAttribute?.('data-file-name') ||
+      button?.getAttribute?.('aria-label') ||
+      button?.getAttribute?.('title') || button?.getAttribute?.('alt') || '').trim();
+    if (/^(?:remover|remove)\s/i.test(rawName)) return null;
+    if (!rawName) return {name: null, mime_type: null, size_bytes: null,
+      capture_status: 'presence_only', source: 'visible_card'};
     const name = rawName.length <= 512 && !/[\\/\u0000-\u001f\u007f]/.test(rawName) ? rawName : null;
     return name ? {name, mime_type: null, size_bytes: null,
-      capture_status: 'metadata_only', source: 'visible_card'} : null;
+      capture_status: 'metadata_only', source: 'visible_card'} :
+      {name: null, mime_type: null, size_bytes: null, capture_status: 'presence_only', source: 'visible_card'};
   }
 
   function rememberSelection(input, fileList = input?.files) {
@@ -108,8 +113,15 @@
       if (selections[index].capturedAt < cutoff) selections.splice(index, 1);
     const inputs = [...root.querySelectorAll('input[type="file"]')];
     const files = inputs.flatMap(input => [...(input.files || [])]);
-    const cards = [...root.querySelectorAll('[data-composer-attachments] button[aria-label]')]
+    let cardNodes = [...root.querySelectorAll('[data-composer-attachments] button[aria-label]')];
+    if (!cardNodes.length) cardNodes = [...root.querySelectorAll('[data-testid="attachment"], [data-testid="file-upload"], [data-testid="file-thumbnail"]')];
+    if (!cardNodes.length) cardNodes = [...root.querySelectorAll('[data-file-name]')];
+    const cards = cardNodes
+      .filter(node => !node.closest?.('[data-testid="user-message"], [data-testid="assistant-message"], .font-claude-response'))
       .map(visibleCardMetadata).filter(Boolean);
+    if (!cards.length) cards.push(...[...root.querySelectorAll('img[src^="blob:"]')]
+      .filter(node => !node.closest?.('[data-testid="user-message"], [data-testid="assistant-message"], .font-claude-response'))
+      .map(visibleCardMetadata).filter(Boolean));
     const items = files.map(fileMetadata);
     const candidatesByName = new Map();
     for (const selection of selections) {
@@ -127,6 +139,7 @@
       cardCounts.set(card.name, (cardCounts.get(card.name) || 0) + 1);
     const used = new Set();
     for (const card of cards) {
+      if (!card.name) { items.push(card); continue; }
       const inputCount = inputCounts.get(card.name) || 0;
       if (inputCount) {
         inputCounts.set(card.name, inputCount - 1);

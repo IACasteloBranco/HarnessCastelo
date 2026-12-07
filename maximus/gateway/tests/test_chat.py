@@ -28,7 +28,7 @@ from maximus.backend.artifacts import build_artifact, preview_table
 from maximus.backend.governance import (ClaimedAlert, SMTPConfig, _claim_due, _finish_alert,
                                 _send_email, current_prompt, deliver_due, scan_prompt)
 from maximus.backend.shared_oauth import assign_credential, create_shared_credential
-from maximus.backend.retention import retain_daily, retain_once
+from maximus.backend.retention import retain_daily, retain_once, retention_preview
 from maximus.backend.store import (RequestRecord, RunClosed, StreamEvent, TokenBundle,
                            _encode_tokens, admit, admit_employee, append_events, finish_transport, heartbeat_run, issue_client_key,
                            recover_abandoned_runs)
@@ -1231,6 +1231,41 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await session.get(DailyUsage, (str(employee.organization_id),
                                                                str(employee.department_id),
                                                                (now - timedelta(days=92)).date())))
+
+    async def test_retention_preview_is_read_only_and_old_open_runs_are_preserved(self):
+        now = datetime.now(timezone.utc)
+        old = now - timedelta(days=91)
+        eligible_id, open_id = uuid4(), uuid4()
+        async with session_factory()() as session:
+            employee = await session.scalar(select(Employee).where(Employee.code == self.first))
+        before = await retention_preview(now)
+        async with session_factory()() as session, session.begin():
+            session.add_all([
+                Run(id=eligible_id, credential_id=self.credential, employee_id=employee.id,
+                    organization_id=employee.organization_id, department_id=employee.department_id,
+                    started_at=old, finished_at=old, method="POST", path="responses", origin="api",
+                    request_body="synthetic", outcome="completed"),
+                Run(id=open_id, credential_id=self.credential, employee_id=employee.id,
+                    organization_id=employee.organization_id, department_id=employee.department_id,
+                    started_at=old, method="POST", path="responses", origin="api",
+                    request_body="synthetic", outcome="open", lease_expires_at=None),
+                RunEvent(run_id=eligible_id, ordinal=0, event_type="response.body", data="synthetic"),
+            ])
+        preview = await retention_preview(now)
+        self.assertEqual(preview["eligible_for_deletion"]["runs"],
+                         before["eligible_for_deletion"]["runs"] + 1)
+        self.assertEqual(preview["eligible_for_deletion"]["run_events"],
+                         before["eligible_for_deletion"]["run_events"] + 1)
+        self.assertEqual(preview["old_open_runs"]["lease_null_manual_review"],
+                         before["old_open_runs"]["lease_null_manual_review"] + 1)
+        stats = {}
+        await retain_daily(now, stats=stats)
+        async with session_factory()() as session:
+            self.assertIsNone(await session.get(Run, eligible_id))
+            self.assertIsNone(await session.get(RunEvent, (eligible_id, 0)))
+            self.assertIsNotNone(await session.get(Run, open_id))
+        self.assertGreaterEqual(stats["runs_deleted"], 1)
+        self.assertGreaterEqual(stats["passes"], 2)
 
     async def test_expired_prompt_is_not_reused_as_chat_context(self):
         async with session_factory()() as session:

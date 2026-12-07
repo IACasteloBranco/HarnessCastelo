@@ -8,7 +8,36 @@
   const protocolVersion = 2;
   const conversationPath = /^\/backend-api\/(?:[^/]+\/)*conversation\/?$/;
   const claudeCompletionPath = /^\/api\/organizations\/[^/]+\/chat_conversations\/[^/]+\/completion\/?$/;
+  const chatgptDeletePath = /^\/backend-api\/conversation(?:\/id)?\/[0-9a-f-]{36}\/?$/i;
+  const claudeDeletePath = /^\/api\/organizations\/[^/]+\/chat_conversations\/[0-9a-f-]{36}\/?$/i;
   const pendingPreflights = new Map();
+
+  function isConversationDelete(input, init) {
+    try {
+      const url = new URL(typeof input === 'string' ? input : input?.url || String(input), location.href);
+      if (url.origin !== location.origin) return false;
+      const method = String(init?.method || input?.method || 'GET').toUpperCase();
+      if (location.origin === 'https://claude.ai')
+        return method === 'DELETE' && claudeDeletePath.test(url.pathname);
+      if (method === 'DELETE' && chatgptDeletePath.test(url.pathname)) return true;
+      if (method !== 'PATCH' || !/^\/backend-api\/conversation\/[0-9a-f-]{36}\/?$/i.test(url.pathname)) return false;
+      const body = init?.body;
+      if (typeof body === 'string') {
+        try { return JSON.parse(body)?.is_visible === false; } catch { return false; }
+      }
+      if (body && typeof body === 'object' && body.is_visible === false) return true;
+      return typeof input?.clone === 'function'
+        ? input.clone().json().then(value => value?.is_visible === false, () => false)
+        : false;
+    } catch { return false; }
+  }
+
+  function blockConversationDelete() {
+    try { window.postMessage({marker, phase: 'conversation_delete_blocked',
+      eventId: crypto.randomUUID(), platform: location.origin === 'https://claude.ai' ? 'claude_web' : 'chatgpt_web'}, location.origin); }
+    catch { /* Audit notification is best effort; the network request remains blocked. */ }
+    return Promise.reject(new DOMException('Conversation deletion blocked by governance.', 'AbortError'));
+  }
 
   function requestBackendPreflight(signal) {
     if (signal?.aborted) return Promise.resolve('cancelled');
@@ -48,6 +77,15 @@
   });
   window.fetch = new Proxy(originalFetch, {
     apply(target, thisArg, args) {
+      const deletion = isConversationDelete(args[0], args[1]);
+      if (deletion === true) return blockConversationDelete();
+      if (deletion && typeof deletion.then === 'function')
+        return deletion.then(blocked => blocked ? blockConversationDelete() : checkPromptRequest(target, thisArg, args));
+      return checkPromptRequest(target, thisArg, args);
+    }
+  });
+
+  function checkPromptRequest(target, thisArg, args) {
       let candidate = false;
       const input = args[0];
       try {
@@ -76,6 +114,5 @@
       }
       try { window.postMessage({marker, phase: 'network_blocked', reason: allowed && Date.now() > expiresAt ? 'expired' : 'missing'}, location.origin); } catch { /* diagnóstico opcional */ }
       return Promise.reject(new DOMException('Envio bloqueado pela Governança IA.', 'AbortError'));
-    }
-  });
+  }
 })();

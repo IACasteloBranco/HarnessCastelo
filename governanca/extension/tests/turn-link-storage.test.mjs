@@ -15,7 +15,7 @@ const promptHash = 'a'.repeat(64);
 
 function captureReadyData() {
   return {installationId: '00000000-0000-4000-8000-000000000098', enabled: true,
-    privacyAcceptance: {version: '2026-11-16.1', subject: 'SYN-1', accepted_at: new Date().toISOString()},
+    privacyAcceptance: {version: '2026-12-07.1', subject: 'SYN-1', accepted_at: new Date().toISOString()},
     authSession: {access_token: 'synthetic-access-token', employee_code: 'SYN-1', department_code: 'TEST',
       expires_at: Math.floor(Date.now() / 1000) + 3600},
     machineAssignment: {person_name: 'Pessoa Sintética', employee_id: 'SYN-1',
@@ -162,7 +162,7 @@ test('isolates two active installations for one account through activation, capt
   };
   const account = employee_code => ({access_token: `synthetic-${employee_code}-access-token`, employee_code,
     expires_at: Math.floor(Date.now() / 1000) + 3600, department_code: 'TEST'});
-  const privacyAcceptance = employee_code => ({version: '2026-11-16.1', subject: employee_code,
+  const privacyAcceptance = employee_code => ({version: '2026-12-07.1', subject: employee_code,
     accepted_at: new Date().toISOString()});
   const makeInstallation = (id, token, authenticated = true, privacyAccepted = true) => {
     const machine = machines.get(id);
@@ -186,7 +186,7 @@ test('isolates two active installations for one account through activation, capt
   assert.equal(b.local.authSession.employee_code, 'SYN-1');
   assert.equal((await a.send({type: 'probe_config'})).data.enabled, false);
   assert.equal((await b.send({type: 'probe_config'})).data.enabled, false);
-  const aActivation = await a.send({type: 'accept_privacy_notice', version: '2026-11-16.1'}, popup);
+  const aActivation = await a.send({type: 'accept_privacy_notice', version: '2026-12-07.1'}, popup);
   assert.equal(aActivation.ok, true, aActivation.error);
   assert.equal((await a.send({type: 'probe_config'})).data.enabled, true);
   assert.equal((await b.send({type: 'probe_config'})).data.enabled, false);
@@ -234,7 +234,7 @@ test('stores the first ChatGPT prompt while its conversation URL is unknown', as
   let submitted;
   const {send} = worker({localData: {
     installationId: '00000000-0000-4000-8000-000000000098', enabled: true,
-    privacyAcceptance: {version: '2026-11-16.1', subject: 'SYN-1', accepted_at: new Date().toISOString()},
+    privacyAcceptance: {version: '2026-12-07.1', subject: 'SYN-1', accepted_at: new Date().toISOString()},
     authSession: {access_token: 'synthetic-access-token', employee_code: 'SYN-1', department_code: 'TEST',
       expires_at: Math.floor(Date.now() / 1000) + 3600},
     machineAssignment: {person_name: 'Pessoa Sintética', employee_id: 'SYN-1',
@@ -347,7 +347,7 @@ test('rejects capture actions cleanly when nobody is logged in', async () => {
   const popup = {url: 'chrome-extension://test/src/popup/popup.html'};
   for (const message of [
     {type: 'save', enabled: true},
-    {type: 'accept_privacy_notice', version: '2026-11-16.1'}
+    {type: 'accept_privacy_notice', version: '2026-12-07.1'}
   ]) {
     const result = await send(message, popup);
     assert.equal(result.ok, false);

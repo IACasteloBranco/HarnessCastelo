@@ -36,6 +36,7 @@ let detailVersion = 0;
 let analyticsVersion = 0;
 let activityVersion = 0;
 let machineHealthVersion = 0;
+let deleteAttemptsVersion = 0;
 let heartbeatSettingsVersion = 0;
 let backupStatusVersion = 0;
 let policyCatalogVersion = 0;
@@ -59,7 +60,7 @@ for (const [id, page] of [['nav-overview', 'overview'], ['nav-interactions', 'in
       if (target === page) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
-    if (page === 'health') { void activityAnalytics(); void machineHealth(); void heartbeatSettings(); void backupStatus(); }
+    if (page === 'health') { void activityAnalytics(); void machineHealth(); void conversationDeleteAttempts(); void heartbeatSettings(); void backupStatus(); }
     if (page === 'policies') void policyCatalog();
   });
 }
@@ -362,6 +363,38 @@ async function machineHealth() {
   } catch {
     if (version === machineHealthVersion && !$('portal-screen').hidden)
       $('installation-health-updated').textContent = 'Consulta indisponível';
+  }
+}
+async function conversationDeleteAttempts() {
+  const version = ++deleteAttemptsVersion;
+  try {
+    const result = await api('/api/capture/v1/admin/conversation-delete-attempts');
+    if (version !== deleteAttemptsVersion || $('portal-screen').hidden) return;
+    const rows = $('delete-attempt-rows');
+    rows.replaceChildren();
+    for (const item of result.items || []) {
+      const row = document.createElement('tr');
+      for (const value of [item.person_name || 'Não identificado', item.department_name || 'Sem departamento',
+        item.platform === 'claude_web' ? 'Claude' : 'ChatGPT', formatDate(item.occurred_at)]) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      const resultCell = document.createElement('td');
+      const blocked = document.createElement('span');
+      blocked.className = 'status-pill';
+      blocked.textContent = 'Bloqueada';
+      resultCell.append(blocked);
+      row.append(resultCell);
+      rows.append(row);
+    }
+    $('delete-attempts-empty').hidden = (result.items || []).length > 0;
+    $('delete-attempts-updated').textContent = `Atualizado às ${new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit',
+    }).format(new Date())}`;
+  } catch {
+    if (version === deleteAttemptsVersion && !$('portal-screen').hidden)
+      $('delete-attempts-updated').textContent = 'Consulta indisponível';
   }
 }
 async function archiveInstallation(installationId, personName) {
@@ -755,8 +788,12 @@ $('logout').addEventListener('click', async () => {
     for (const id of ['summary', 'summary-interactions', 'summary-responses', 'message', 'activity-interactions',
       'activity-complete', 'activity-incomplete', 'activity-last-event', 'activity-updated']) $(id).textContent = '';
     machineHealthVersion++;
+    deleteAttemptsVersion++;
     heartbeatSettingsVersion++;
     $('installation-health-rows').replaceChildren();
+    $('delete-attempt-rows').replaceChildren();
+    $('delete-attempts-empty').hidden = true;
+    $('delete-attempts-updated').textContent = '';
     $('show-archived-installations').checked = false;
     for (const id of ['installation-health-updated', 'installation-count', 'installation-healthy',
       'installation-stale', 'installation-paused', 'installation-revoked', 'installation-unknown']) $(id).textContent = '';

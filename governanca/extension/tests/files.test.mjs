@@ -32,9 +32,9 @@ test('observes only file metadata inside the submitted composer', () => {
 
 test('preserves duplicate filenames and unknown MIME without guessing', () => {
   const {api: files} = createFiles();
-  const root = {querySelectorAll: () => [{files: [
+  const root = {querySelectorAll: selector => selector === 'input[type="file"]' ? [{files: [
     {name: 'anexo.txt', type: '', size: 12}, {name: 'anexo.txt', type: '', size: 13}
-  ]}]};
+  ]}] : []};
 
   const observation = serialize(files.observe(root));
 
@@ -56,6 +56,17 @@ test('captures a visible composer card after ChatGPT clears the file input', () 
   assert.deepEqual(observation, {capture_status: 'observed', truncated: false, items: [{
     name: 'synthetic-document.txt', mime_type: null, size_bytes: null,
     capture_status: 'metadata_only', source: 'visible_card'
+  }]});
+});
+
+test('registra presença quando o cartão de arquivo não expõe metadados', () => {
+  const {api: files} = createFiles();
+  const attachment = {getAttribute: () => null};
+  const root = {querySelectorAll: selector => selector === '[data-testid="attachment"], [data-testid="file-upload"], [data-testid="file-thumbnail"]'
+    ? [attachment] : []};
+
+  assert.deepEqual(serialize(files.observe(root)), {capture_status: 'observed', truncated: false, items: [{
+    name: null, mime_type: null, size_bytes: null, capture_status: 'presence_only', source: 'visible_card'
   }]});
 });
 
@@ -260,11 +271,11 @@ test('merges file input and visible card evidence without duplicating matching f
 
 test('distinguishes empty and unavailable composer observations and reports truncation', () => {
   const {api: files} = createFiles();
-  const empty = serialize(files.observe({querySelectorAll: () => [{files: []}]}));
+  const empty = serialize(files.observe({querySelectorAll: selector => selector === 'input[type="file"]' ? [{files: []}] : []}));
   const missing = serialize(files.observe({querySelectorAll: () => []}));
-  const many = serialize(files.observe({querySelectorAll: () => [{files: Array.from({length: 21}, (_, i) => ({
+  const many = serialize(files.observe({querySelectorAll: selector => selector === 'input[type="file"]' ? [{files: Array.from({length: 21}, (_, i) => ({
     name: `file-${i}.txt`, type: 'text/plain', size: i
-  }))}]}));
+  }))}] : []}));
 
   assert.deepEqual(empty, {capture_status: 'not_observed', items: [], truncated: false});
   assert.deepEqual(missing, {capture_status: 'unavailable', items: [], truncated: false});

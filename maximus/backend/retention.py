@@ -2,13 +2,15 @@
 
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from typing import Callable
 from uuid import UUID
 
 from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 
-from maximus.backend.database import (DailyFinding, DailyUsage, Department, Employee, INTERNAL_RUN_ORIGINS,
-                              PromptFinding, Run, session_factory)
+from maximus.backend.database import (AlertOutbox, ChatArtifact, ChatAttachment, DailyFinding, DailyUsage,
+                              Department, Employee, INTERNAL_RUN_ORIGINS, PromptFinding, Run, RunEvent,
+                              session_factory)
 
 LEGACY = "legacy"
 UNATTRIBUTED = "unattributed"
@@ -44,16 +46,40 @@ async def retain_once(now: datetime | None = None, batch_size: int = 500) -> int
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise ValueError("now must have a timezone")
+    stats: dict[str, int] = {}
+    return await _retain_once(now, batch_size, stats)
+
+
+async def _retain_once(now: datetime, batch_size: int, stats: dict[str, int]) -> int:
+    count = 0
+    expired_usage_count = 0
+    expired_findings_count = 0
+    cascade_counts: dict[str, int] = {}
     async with session_factory()() as session, session.begin():
-        await session.execute(delete(DailyUsage).where(DailyUsage.expires_at <= now))
-        await session.execute(delete(DailyFinding).where(DailyFinding.expires_at <= now))
+        expired_usage = await session.execute(delete(DailyUsage).where(DailyUsage.expires_at <= now))
+        expired_findings = await session.execute(delete(DailyFinding).where(DailyFinding.expires_at <= now))
         selected = (await session.scalars(select(Run).where(
-            Run.started_at < now - timedelta(days=90)
+            Run.started_at < now - timedelta(days=90), Run.outcome != "open"
         ).order_by(Run.started_at, Run.id).limit(batch_size)
             .with_for_update(of=Run, skip_locked=True))).all()
         usage = defaultdict(lambda: [0, 0, 0, 0])
         findings = defaultdict(int)
         if selected:
+            selected_ids = [run.id for run in selected]
+            async def child_count(model, column) -> int:
+                return int(await session.scalar(
+                    select(func.count()).select_from(model).where(column.in_(selected_ids))) or 0)
+
+            cascade_counts = {
+                "run_events_deleted": await child_count(RunEvent, RunEvent.run_id),
+                "prompt_findings_deleted": await child_count(PromptFinding, PromptFinding.run_id),
+                "chat_attachments_deleted": await child_count(ChatAttachment, ChatAttachment.run_id),
+                "chat_artifacts_deleted": await child_count(ChatArtifact, ChatArtifact.run_id),
+                "alerts_deleted": int(await session.scalar(
+                    select(func.count()).select_from(AlertOutbox).join(
+                        PromptFinding, AlertOutbox.finding_id == PromptFinding.id
+                    ).where(PromptFinding.run_id.in_(selected_ids))) or 0),
+            }
             for run in selected:
                 if run.origin in INTERNAL_RUN_ORIGINS:
                     continue
@@ -95,16 +121,71 @@ async def retain_once(now: datetime | None = None, batch_size: int = 500) -> int
                                     DailyFinding.day, DailyFinding.category],
                     set_={"findings": DailyFinding.findings + stmt.excluded.findings,
                           "expires_at": func.least(DailyFinding.expires_at, stmt.excluded.expires_at)}))
-            await session.execute(delete(Run).where(Run.id.in_([run.id for run in selected])))
-        return len(selected)
+            await session.execute(delete(Run).where(Run.id.in_(selected_ids)))
+        count = len(selected)
+        expired_usage_count = expired_usage.rowcount or 0
+        expired_findings_count = expired_findings.rowcount or 0
+    stats["passes"] = stats.get("passes", 0) + 1
+    stats["batches_with_runs"] = stats.get("batches_with_runs", 0) + int(bool(count))
+    stats["runs_deleted"] = stats.get("runs_deleted", 0) + count
+    stats["runs_processed"] = stats.get("runs_processed", 0) + count
+    stats["daily_usage_deleted"] = stats.get("daily_usage_deleted", 0) + expired_usage_count
+    stats["daily_findings_deleted"] = stats.get("daily_findings_deleted", 0) + expired_findings_count
+    for key, value in cascade_counts.items():
+        stats[key] = stats.get(key, 0) + value
+    return count
 
 
-async def retain_daily(now: datetime | None = None) -> int:
+async def retain_daily(now: datetime | None = None, *, stats: dict[str, int] | None = None,
+                       on_batch: Callable[[int], None] | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     total = 0
-    while count := await retain_once(now):
+    if now.tzinfo is None:
+        raise ValueError("now must have a timezone")
+    batch_stats = stats if stats is not None else {}
+    while count := await _retain_once(now, 500, batch_stats):
         total += count
+        if on_batch:
+            on_batch(count)
     return total
+
+
+async def retention_preview(now: datetime | None = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        raise ValueError("now must have a timezone")
+    cutoff = now - timedelta(days=90)
+    eligible_run_ids = select(Run.id).where(Run.started_at < cutoff, Run.outcome != "open")
+    async with session_factory()() as session:
+        await session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        async def count_rows(model, *criteria) -> int:
+            return int(await session.scalar(select(func.count()).select_from(model).where(*criteria)) or 0)
+
+        expired_counts = {
+            "runs": await count_rows(Run, Run.id.in_(eligible_run_ids)),
+            "run_events": await count_rows(RunEvent, RunEvent.run_id.in_(eligible_run_ids)),
+            "prompt_findings": await count_rows(PromptFinding, PromptFinding.run_id.in_(eligible_run_ids)),
+            "alerts": int(await session.scalar(
+                select(func.count()).select_from(AlertOutbox).join(
+                    PromptFinding, AlertOutbox.finding_id == PromptFinding.id
+                ).where(PromptFinding.run_id.in_(eligible_run_ids))) or 0),
+            "chat_attachments": await count_rows(ChatAttachment, ChatAttachment.run_id.in_(eligible_run_ids)),
+            "chat_artifacts": await count_rows(ChatArtifact, ChatArtifact.run_id.in_(eligible_run_ids)),
+            "daily_usage": await count_rows(DailyUsage, DailyUsage.expires_at <= now),
+            "daily_findings": await count_rows(DailyFinding, DailyFinding.expires_at <= now),
+        }
+        old_open_runs = [
+            await count_rows(Run, Run.started_at < cutoff, Run.outcome == "open"),
+            await count_rows(Run, Run.started_at < cutoff, Run.outcome == "open", Run.lease_expires_at.is_(None)),
+            await count_rows(Run, Run.started_at < cutoff, Run.outcome == "open",
+                             Run.lease_expires_at <= now),
+        ]
+    return {
+        "as_of": now.isoformat(),
+        "eligible_for_deletion": expired_counts,
+        "old_open_runs": {"total": old_open_runs[0], "lease_null_manual_review": old_open_runs[1],
+                           "lease_expired_pending_recovery": old_open_runs[2]},
+    }
 
 
 async def governance_report(actor_id: UUID, start: date, end: date) -> dict:

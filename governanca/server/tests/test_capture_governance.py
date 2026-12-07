@@ -15,8 +15,10 @@ from governanca.server.capture_app.analytics import router as analytics_router
 from governanca.server.capture_app.db import _initialize_postgres, connect, initialize, iso
 from governanca.server.capture_app.integration import CAPTURE_PATHS, capture_app
 from governanca.server.capture_app.main import (MachineAssignmentRequest, app as legacy_capture_app,
+                                                conversation_delete_attempts, record_conversation_delete_attempt,
                                                 request_machine_assignment)
 from governanca.server.capture_app.machine_identity import Machine
+from governanca.server.capture_app.schemas import ConversationDeleteAttemptCreate
 from governanca.server.capture_app.settings import get_settings
 from governanca.server.identity.database import _session_factory, session_factory
 from governanca.server.identity.models import Department, Employee, GovernanceInvestigation, InternalSession, Organization
@@ -25,6 +27,11 @@ from governanca.server.app import app
 
 
 class CaptureRouteMountingTests(unittest.TestCase):
+    def test_conversation_delete_attempt_routes_are_mounted(self):
+        paths = {route.path for route in capture_app().router.routes if isinstance(route, APIRoute)}
+        self.assertIn("/v1/conversation-delete-attempts", paths & CAPTURE_PATHS)
+        self.assertIn("/v1/admin/conversation-delete-attempts", paths & CAPTURE_PATHS)
+
     def test_unarchive_route_is_mounted(self):
         path = "/v1/admin/machines/{installation_id}/unarchive"
         routes = [route for route in capture_app().router.routes
@@ -223,9 +230,44 @@ class CaptureGovernanceTests(unittest.IsolatedAsyncioTestCase):
             _initialize_postgres(db)
             _initialize_postgres(db)
             self.assertEqual(db.execute("SELECT * FROM privacy_audit ORDER BY audit_id").fetchall(), before)
-            self.assertEqual(db.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'governance_capture' ORDER BY indexname").fetchall(), indexes)
+            upgraded_indexes = db.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'governance_capture' ORDER BY indexname").fetchall()
+            self.assertTrue(set(row["indexname"] for row in indexes).issubset(
+                row["indexname"] for row in upgraded_indexes))
+            self.assertIn("conversation_delete_attempts", {
+                row["table_name"] for row in db.execute(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema = 'governance_capture'"
+                ).fetchall()})
+            self.assertEqual(db.execute(
+                "SELECT COUNT(*) AS count FROM pg_indexes WHERE schemaname = 'governance_capture' "
+                "AND indexname IN ('ix_conversation_delete_attempts_received_at', 'ix_conversation_delete_attempts_employee')"
+            ).fetchone()["count"], 2)
             db.execute("INSERT INTO privacy_audit(event_type, occurred_at, actor_id, action, record_count) VALUES (?, ?, ?, ?, ?)",
                        ('machine_unarchived', iso(datetime.now(timezone.utc)), self.viewer, 'test upgrade', 1))
+
+    async def test_conversation_delete_attempt_is_idempotent_and_governance_scoped(self):
+        installation_id = str(uuid4())
+        event_id = uuid4()
+        occurred_at = datetime.now(timezone.utc)
+        with connect(get_settings()) as db:
+            db.execute("""INSERT INTO machines (installation_id, public_key_json, key_fingerprint,
+                       created_at, employee_id, department_code) VALUES (?, ?, ?, ?, ?, ?)""",
+                       (installation_id, '{}', 'synthetic-key', iso(occurred_at), self.viewer, self.department))
+        machine = Machine(installation_id, self.viewer, 'synthetic-key', self.viewer, self.department, None)
+        employee = EmployeeInfo(uuid4(), self.viewer, self.org, self.department, 'governance', False)
+        payload = ConversationDeleteAttemptCreate(event_id=event_id, device_installation_id=installation_id,
+            platform='claude_web', occurred_at=occurred_at)
+        try:
+            first = record_conversation_delete_attempt(payload, machine, employee, get_settings())
+            duplicate = record_conversation_delete_attempt(payload, machine, employee, get_settings())
+            self.assertEqual(first, {"status": "recorded", "duplicate": False})
+            self.assertEqual(duplicate, {"status": "recorded", "duplicate": True})
+            result = conversation_delete_attempts(httpx.Response(200), {"organization_code": self.org}, get_settings())
+            self.assertEqual(result["items"], [{"person_name": self.viewer, "department_name": "Synthetic department",
+                "platform": "claude_web", "occurred_at": iso(occurred_at)}])
+            self.assertNotIn("event_id", result["items"][0])
+        finally:
+            with connect(get_settings()) as db:
+                db.execute("DELETE FROM machines WHERE installation_id = ?", (installation_id,))
 
     async def test_collaborator_search_reads_only_the_selected_org_and_audits_content(self):
         client = self.clients["viewer"]

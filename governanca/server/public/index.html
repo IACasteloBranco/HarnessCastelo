@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'">
   <title>Governança de IA</title>
-  <link rel="stylesheet" href="./portal.css?v=20261204-collaborator-export">
+  <link rel="stylesheet" href="./portal.css?v=20261207-conversation-delete-alert">
   <script defer src="./markdown-it.min.js?v=20261116-markdown"></script>
-  <script defer src="./app.js?v=20261204-collaborator-export-unarchive"></script>
+  <script defer src="./app.js?v=20261207-conversation-delete-alert"></script>
 </head>
 <body>
   <header>
@@ -127,6 +127,16 @@
             </div>
             <label class="archived-toggle"><input id="show-archived-installations" type="checkbox"> Mostrar instalações arquivadas</label>
             <p id="installation-health-empty" class="feature-note" hidden>Nenhuma instalação ativa vinculada a esta organização.</p>
+          </section>
+          <section class="installation-health delete-attempts" aria-labelledby="delete-attempts-title">
+            <div class="feature-heading"><div><h3 id="delete-attempts-title">Tentativas de excluir conversas</h3><p>A extensão bloqueia a exclusão e registra a plataforma, o colaborador e o horário.</p></div><span id="delete-attempts-updated" class="status-pill" role="status" aria-live="polite">Carregando</span></div>
+            <div class="installation-table-scroll" role="region" aria-label="Tentativas de exclusão de conversas" tabindex="0">
+              <table class="installation-table">
+                <thead><tr><th>Colaborador</th><th>Departamento</th><th>Plataforma</th><th>Horário</th><th>Resultado</th></tr></thead>
+                <tbody id="delete-attempt-rows"></tbody>
+              </table>
+            </div>
+            <p id="delete-attempts-empty" class="feature-note" hidden>Nenhuma tentativa registrada.</p>
           </section>
           <form id="heartbeat-settings-form" class="heartbeat-settings">
             <h3>Configuração do heartbeat</h3>

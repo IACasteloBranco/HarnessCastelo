@@ -1,0 +1,11 @@
+[Unit]
+Description=Maximus staging retention daily
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=maximus-retain.service
+
+[Install]
+WantedBy=timers.target
