@@ -302,7 +302,8 @@ test('TV dashboard loads prompts and responses with employee and department', as
   }, '/tv');
   assert.ok(p.intervals.some(interval => interval.delay === 60_000), 'TV dashboard refreshes every minute');
   assert.ok(p.intervals.some(interval => interval.delay === 30 * 60_000), 'TV status refresh remains every 30 minutes');
-  assert.match(p.el('tv-content-status').textContent, /interações recebidas/);
+  assert.equal(p.el('tv-content-title').textContent, 'Prompts e respostas da última hora');
+  assert.match(p.el('tv-content-status').textContent, /interações recebidas na última hora/);
   assert.match(p.el('tv-interactions-list').children[0].children[0].textContent, /Pessoa teste · Fiscal/);
   assert.match(p.el('tv-interactions-list').children[0].children[1].textContent, /prompt sintético/);
   assert.match(p.el('tv-interactions-list').children[0].children[2].textContent, /resposta sintética/);

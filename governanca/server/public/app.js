@@ -668,7 +668,7 @@ async function tvInteractions(departmentCode = '') {
       card.append(contentBlock(`Resposta ${index + 1}`, answer.text));
     target.append(card);
   }
-  $('tv-content-status').textContent = `${result.items.length} interações recebidas nos últimos 2 dias.`;
+  $('tv-content-status').textContent = `${result.items.length} interações recebidas na última hora.`;
 }
 async function session() {
   try {
