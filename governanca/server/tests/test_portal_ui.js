@@ -324,7 +324,7 @@ test('TV dashboard loads prompts and responses with employee and department', as
 
 test('governance portal uses a new cache key for its application script', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  assert.match(html, /app\.js\?v=20261207-tv-refresh-1m/);
+  assert.match(html, /app\.js\?v=20261208-tv-window-1h/);
 });
 
 test('governance navigation buttons and pages match the ids used by the app', () => {
