@@ -272,7 +272,7 @@ async def tv_interactions(response: Response,
                           settings: Settings = Depends(get_settings)) -> dict:
     response.headers["Cache-Control"] = "no-store"
     now = datetime.now(timezone.utc)
-    cutoff = iso(now - timedelta(days=2))
+    cutoff = iso(now - timedelta(hours=1))
     until = iso(now)
     department_clause = " AND i.department_code = ?" if department_code else ""
     department_values = (department_code,) if department_code else ()
@@ -307,7 +307,7 @@ async def tv_interactions(response: Response,
             responses_by_interaction.setdefault(item["interaction_id"], []).append({
                 "text": item["text"], "capture_status": item["capture_status"],
                 "received_at": item["received_at"]})
-        audit_action = "GET /v1/admin/analytics/tv-interactions period=48h"
+        audit_action = "GET /v1/admin/analytics/tv-interactions period=1h"
         if department_code:
             audit_action += f" department_code={department_code}"
         record_privacy_audit(db, "content_read", viewer["actor_sub"], audit_action, len(rows))

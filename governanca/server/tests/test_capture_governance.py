@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -531,6 +531,8 @@ class CaptureGovernanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(export.json()["interactions"][0]["responses"][0]["text"], "synthetic response")
         tv_feed = await client.get("/api/capture/v1/admin/analytics/tv-interactions")
         self.assertEqual(tv_feed.status_code, 200, tv_feed.text)
+        self.assertEqual(datetime.fromisoformat(tv_feed.json()["period"]["to"]) -
+                         datetime.fromisoformat(tv_feed.json()["period"]["from"]), timedelta(hours=1))
         self.assertEqual(len(tv_feed.json()["items"]), 4)
         self.assertEqual({item["employee_id"] for item in tv_feed.json()["items"]},
                          {self.viewer, self.other_employee})
@@ -539,7 +541,7 @@ class CaptureGovernanceTests(unittest.IsolatedAsyncioTestCase):
             tv_audit = db.execute(
                 """SELECT event_type, record_count FROM privacy_audit
                    WHERE actor_id = ? AND action = ? ORDER BY audit_id DESC LIMIT 1""",
-                (self.viewer, "GET /v1/admin/analytics/tv-interactions period=48h"),
+                (self.viewer, "GET /v1/admin/analytics/tv-interactions period=1h"),
             ).fetchone()
         self.assertIsNotNone(tv_audit)
         self.assertEqual((tv_audit["event_type"], tv_audit["record_count"]), ("content_read", 4))
@@ -555,7 +557,7 @@ class CaptureGovernanceTests(unittest.IsolatedAsyncioTestCase):
             filtered_audit = db.execute(
                 """SELECT event_type, record_count FROM privacy_audit
                    WHERE actor_id = ? AND action = ? ORDER BY audit_id DESC LIMIT 1""",
-                (self.viewer, f"GET /v1/admin/analytics/tv-interactions period=48h department_code={self.department}"),
+                (self.viewer, f"GET /v1/admin/analytics/tv-interactions period=1h department_code={self.department}"),
             ).fetchone()
         self.assertIsNotNone(filtered_audit)
         self.assertEqual((filtered_audit["event_type"], filtered_audit["record_count"]), ("content_read", 3))
