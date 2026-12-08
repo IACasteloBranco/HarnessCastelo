@@ -26,6 +26,7 @@ function element() {
 async function portal(responses, pathname = '/', confirmResult = true) {
   const ids = {};
   const calls = [];
+  const intervals = [];
   const confirmations = [];
   const location = { pathname, replace(url) { this.href = url; } };
   const history = { replaceState(_state, _title, url) { location.pathname = url; } };
@@ -58,10 +59,10 @@ async function portal(responses, pathname = '/', confirmResult = true) {
   vm.runInNewContext(fs.readFileSync(script, 'utf8'), {
     document, fetch, URLSearchParams, location, history, console, Date, Intl,
     confirm(message) { confirmations.push(message); return confirmResult; },
-    setInterval() { return 1; }, clearInterval() {}, setTimeout() { return 1; }, clearTimeout() {},
+    setInterval(callback, delay) { intervals.push({ callback, delay }); return 1; }, clearInterval() {}, setTimeout() { return 1; }, clearTimeout() {},
   });
   await new Promise(resolve => setImmediate(resolve));
-  return { ids, calls, confirmations, location, el: id => document.getElementById(id) };
+  return { ids, calls, intervals, confirmations, location, el: id => document.getElementById(id) };
 }
 
 for (const confirmed of [true, false]) test(`unarchive installation requires confirmation (${confirmed}) and refreshes health`, async () => {
@@ -299,6 +300,8 @@ test('TV dashboard loads prompts and responses with employee and department', as
       person_name: 'Pessoa teste', department_code: 'FIN', department_name: 'Fiscal', platform: 'chatgpt_web',
       prompt: { text: 'prompt sintético' }, responses: [{ text: 'resposta sintética' }] }] },
   }, '/tv');
+  assert.ok(p.intervals.some(interval => interval.delay === 60_000), 'TV dashboard refreshes every minute');
+  assert.ok(p.intervals.some(interval => interval.delay === 30 * 60_000), 'TV status refresh remains every 30 minutes');
   assert.match(p.el('tv-content-status').textContent, /interações recebidas/);
   assert.match(p.el('tv-interactions-list').children[0].children[0].textContent, /Pessoa teste · Fiscal/);
   assert.match(p.el('tv-interactions-list').children[0].children[1].textContent, /prompt sintético/);
@@ -320,7 +323,7 @@ test('TV dashboard loads prompts and responses with employee and department', as
 
 test('governance portal uses a new cache key for its application script', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  assert.match(html, /app\.js\?v=20261207-conversation-delete-alert/);
+  assert.match(html, /app\.js\?v=20261207-tv-refresh-1m/);
 });
 
 test('governance navigation buttons and pages match the ids used by the app', () => {

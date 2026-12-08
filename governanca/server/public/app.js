@@ -42,6 +42,7 @@ let backupStatusVersion = 0;
 let policyCatalogVersion = 0;
 let activePolicyVersion = 0;
 let tvRefreshTimer = null;
+let tvStatusRefreshTimer = null;
 let tvHasData = false;
 let tvInteractionVersion = 0;
 let collaboratorSearchVersion = 0;
@@ -673,9 +674,15 @@ async function session() {
         show('tv');
         await Promise.all([tvDashboard(), backupStatus(true), policyCatalog(true)]);
         clearInterval(tvRefreshTimer);
+        clearInterval(tvStatusRefreshTimer);
         tvRefreshTimer = setInterval(() => {
           if (!document.hidden && location.pathname === '/tv') {
-            void tvDashboard(); void backupStatus(true); void policyCatalog(true);
+            void tvDashboard();
+          }
+        }, 60_000);
+        tvStatusRefreshTimer = setInterval(() => {
+          if (!document.hidden && location.pathname === '/tv') {
+            void backupStatus(true); void policyCatalog(true);
           }
         }, 30 * 60_000);
       } else {
@@ -822,6 +829,7 @@ $('tv-logout').addEventListener('click', async () => {
   try {
     await api('/api/auth/logout', {method: 'POST'});
     clearInterval(tvRefreshTimer);
+    clearInterval(tvStatusRefreshTimer);
     backupStatusVersion++;
     policyCatalogVersion++;
     $('tv-interactions-list').replaceChildren();
