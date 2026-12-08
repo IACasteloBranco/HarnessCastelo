@@ -16,6 +16,8 @@ CAPTURE_PATHS = {
     "/v1/admin/analytics/collaborators",
     "/v1/admin/analytics/collaborators/{employee_code}/interactions/search",
     "/v1/admin/analytics/collaborators/{employee_code}/export",
+    "/v1/admin/analytics/collaborators/export",
+    "/v1/admin/analytics/departments/{department_code}/export",
     "/v1/admin/analytics/collaborators/{employee_code}/interactions/{interaction_id}",
     "/v1/admin/analytics/tv",
     "/v1/admin/analytics/tv-interactions",

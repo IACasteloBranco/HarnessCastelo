@@ -567,6 +567,86 @@ def export_collaborator_interactions(
             "interactions": list(interactions.values())}
 
 
+def _export_collaborators(db, organization_code: str, department_code: str | None = None) -> list[dict]:
+    where = "employee.organization_id = (SELECT id FROM public.organizations WHERE code = ?) " \
+            "AND employee.role = 'collaborator'"
+    values = [organization_code]
+    if department_code is not None:
+        where += " AND i.department_code = ?"
+        values.append(department_code)
+    rows = db.execute(
+        f"""SELECT i.interaction_id, i.employee_id, i.department_code, i.platform, i.status,
+                   i.received_at, i.prompt_json, r.response_id, r.text AS response_text,
+                   employee.display_name
+            FROM interactions i
+            JOIN public.employees employee ON employee.code = i.employee_id
+            LEFT JOIN responses r ON r.interaction_id = i.interaction_id
+            WHERE {where}
+            ORDER BY employee.code, i.received_at, i.interaction_id, r.received_at, r.response_id""",
+        values,
+    ).fetchall()
+    collaborators = {}
+    for row in rows:
+        collaborator = collaborators.setdefault(row["employee_id"], {
+            "employee_code": row["employee_id"],
+            "display_name": row["display_name"] or row["employee_id"],
+            "interactions": [],
+        })
+        interactions = collaborator["interactions"]
+        if not interactions or interactions[-1]["interaction_id"] != row["interaction_id"]:
+            prompt = json.loads(row["prompt_json"])
+            interactions.append({
+                "interaction_id": row["interaction_id"],
+                "department_code": row["department_code"],
+                "platform": row["platform"],
+                "status": row["status"],
+                "received_at": row["received_at"],
+                "prompt": {"text": prompt.get("text")},
+                "responses": [],
+            })
+        if row["response_id"] is not None:
+            interactions[-1]["responses"].append({"text": row["response_text"]})
+    return list(collaborators.values())
+
+
+@router.get("/departments/{department_code}/export")
+def export_department_interactions(
+    response: Response,
+    department_code: str = Path(..., min_length=1, max_length=128),
+    viewer: dict = Depends(require_content_viewer),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    with connect(settings) as db:
+        collaborators = _export_collaborators(db, viewer["organization_code"], department_code)
+        record_privacy_audit(
+            db, "content_read", viewer["actor_sub"],
+            f"EXPORT /v1/admin/analytics/departments/{department_code} "
+            f"organization={viewer['organization_code']}",
+            sum(len(item["interactions"]) for item in collaborators),
+        )
+    response.headers["Content-Disposition"] = 'attachment; filename="department-interactions.json"'
+    return {"department_code": department_code, "exported_at": utc_now(), "collaborators": collaborators}
+
+
+@router.get("/collaborators/export")
+def export_all_collaborator_interactions(
+    response: Response,
+    viewer: dict = Depends(require_content_viewer),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    with connect(settings) as db:
+        collaborators = _export_collaborators(db, viewer["organization_code"])
+        record_privacy_audit(
+            db, "content_read", viewer["actor_sub"],
+            f"EXPORT /v1/admin/analytics/collaborators organization={viewer['organization_code']}",
+            sum(len(item["interactions"]) for item in collaborators),
+        )
+    response.headers["Content-Disposition"] = 'attachment; filename="all-collaborator-interactions.json"'
+    return {"exported_at": utc_now(), "collaborators": collaborators}
+
+
 @router.get("/collaborators/{employee_code}/interactions/{interaction_id}")
 def collaborator_interaction_detail(
     response: Response,

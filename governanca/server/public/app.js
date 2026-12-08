@@ -89,7 +89,12 @@ function departmentRows(items) {
       group.append(term, detail);
       facts.append(group);
     }
-    row.append(title, facts);
+    const exportLink = document.createElement('a');
+    exportLink.className = 'collaborator-export';
+    exportLink.href = `/api/capture/v1/admin/analytics/departments/${encodeURIComponent(item.department_code)}/export`;
+    exportLink.textContent = 'Exportar interações';
+    exportLink.setAttribute('aria-label', `Exportar interações de ${item.department_name || item.department_code}`);
+    row.append(title, facts, exportLink);
     target.append(row);
   }
 }
