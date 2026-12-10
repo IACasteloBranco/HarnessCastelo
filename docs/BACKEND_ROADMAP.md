@@ -1,4 +1,6 @@
-# Roadmap do backend
+# Roadmap legado do backend Maximus
+
+> Documento histórico do protótipo Maximus. O harness de IA está em desuso e não está previsto no projeto final. Este roadmap não define o plano da Governança.
 
 ## Objetivo
 

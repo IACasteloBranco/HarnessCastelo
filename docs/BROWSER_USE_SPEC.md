@@ -1,4 +1,6 @@
-# Especificação: browser use no Maximus
+# Especificação legada: browser use no Maximus
+
+> Proposta do protótipo Maximus. Está fora do escopo atual da Governança e não está prevista no projeto final.
 
 ## Objetivo
 

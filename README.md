@@ -1,12 +1,23 @@
 # HarnessCastelo
 
-Proxy FastAPI para o backend Codex, com OAuth por conta, chaves de cliente, limites de uso e captura de execuções para o harness.
+Monorepo com dois sistemas separados. O trabalho atual está no projeto Governança de IA, que reúne uma extensão Chrome e uma API própria para captura protegida, analytics, identidade e investigações.
 
-O Maximus legado está em [`maximus/`](maximus/README.md). Seu código continua nos diretórios `backend/`, `gateway/` e `frontend/` durante esta etapa de separação; o mapa atual está em [`docs/PROJECT_CONTEXT.md`](docs/PROJECT_CONTEXT.md).
+O harness de IA e o Maximus, um chat com proxy Codex, continuam no repositório como código legado. Esse trabalho está em desuso e não está previsto para entrar no projeto final.
 
-A extensão de governança que captura conversas do ChatGPT e do Claude está em [`governanca/extension/`](governanca/extension/README.md); sua API ainda roda integrada ao gateway legado.
+## Projeto atual: Governança de IA
 
-Para retomar o MVP em outra máquina, leia o [estado atual e roteiro de continuidade](docs/HANDOFF.md). O frontend completo está em [`maximus/frontend/public/`](maximus/frontend/public/) e seu funcionamento está descrito no [README do frontend](maximus/frontend/README.md).
+- A extensão Chrome para ChatGPT e Claude está em [`governanca/extension/`](governanca/extension/README.md).
+- A API e o painel próprios estão em [`governanca/server/`](governanca/server/README.md). O serviço usa banco próprio e não depende do Maximus.
+- O estado, os limites e a estrutura do repositório estão em [`docs/PROJECT_CONTEXT.md`](docs/PROJECT_CONTEXT.md).
+- O plano de backup está em [`governanca/backup/README.md`](governanca/backup/README.md).
+
+O repositório contém configuração e documentação de implantação, mas este README não confirma que uma implantação esteja ativa ou validada. Consulte o README do servidor antes de operar o serviço.
+
+## Maximus e harness em desuso
+
+As seções seguintes documentam o protótipo Maximus e suas rotinas antigas. Elas não descrevem o projeto final nem o caminho atual de implantação da Governança. O estado de continuidade está em [`docs/HANDOFF.md`](docs/HANDOFF.md), e o resumo do código legado está em [`maximus/README.md`](maximus/README.md).
+
+O procedimento de QA automatizado com AEC ao fim deste arquivo também pertence ao fluxo legado. Ele não integra o produto final.
 
 ## Banco local no Windows
 

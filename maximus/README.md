@@ -1,5 +1,7 @@
-# Maximus
+# Maximus legado
 
-Maximus é o projeto de chat e proxy Codex deste monorepo. O gateway e o frontend continuam na raiz (`gateway/`, `frontend/`); os módulos de domínio Maximus ficam em `backend/`, exceto o analytics departamental do chat, em `department_analysis.py`.
+Maximus é um protótipo de chat com proxy Codex preservado neste monorepo. O trabalho está em desuso e não está previsto para entrar no projeto final. Consulte a Governança de IA, em [`../governanca/README.md`](../governanca/README.md), para o projeto atual.
 
-Identidade e modelos PostgreSQL em `backend/internal_auth.py` e `backend/database.py` são compartilhados com Governança. A captura/inspeção da extensão e seu analytics não pertencem a este projeto; ficam em `../governanca/`. Evite dependências de Maximus no servidor da Governança.
+O código Maximus está em `maximus/backend/`, `maximus/gateway/` e `maximus/frontend/`. A extensão e a API da Governança estão em `../governanca/` e executam como sistema separado.
+
+As instruções operacionais detalhadas no README da raiz são históricas e se referem apenas a este protótipo. Não use esse material como procedimento de implantação da Governança.

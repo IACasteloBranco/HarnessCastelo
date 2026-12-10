@@ -1,4 +1,6 @@
-# Roadmap do frontend do Maximus AI
+# Roadmap legado do frontend Maximus AI
+
+> Documento histórico do protótipo Maximus. O harness de IA está em desuso e não está previsto no projeto final. Este roadmap não define o plano da Governança.
 
 ## Objetivo e ordem
 
@@ -8,7 +10,7 @@ Este roadmap cobre a interface. O provisionamento de contas e a atribuição de 
 
 ## Direção visual
 
-As [referências visuais](visual-references/) mostram uma base azul marinho, páginas claras, dourado/bege discreto e navegação lateral. A [tela de analytics](visual-references/governance-dashboard.jpeg) orienta o console; o [fluxo de vínculo](visual-references/installation-flow.jpeg) informa a linguagem dos estados; a [marca de governança](visual-references/governance-brand.jpeg) e o [portal Castelo](visual-references/castelo-portal.jpeg) orientam a relação com a identidade da empresa. Use a [logomarca oficial](visual-references/MARCA_VERT_-_CASTELO_BRANCO.png) na interface. A [referência do login](<visual-references/Tela de Login Corporativo Maximus.png>) orienta a entrada. As telas e textos das outras imagens pertencem a outros fluxos e não são especificações do Maximus AI.
+As [referências visuais](visual-references/) mostram uma base azul marinho, páginas claras, dourado/bege discreto e navegação lateral. A [tela de analytics](visual-references/governance-dashboard.jpeg) orienta o console; o [fluxo de vínculo](visual-references/installation-flow.jpeg) informa a linguagem dos estados; a [marca de governança](visual-references/governance-brand.jpeg) e o [portal Castelo](visual-references/castelo-portal.jpeg) orientam a relação com a identidade da empresa. Use a [logomarca oficial](visual-references/MARCA_VERT_-_CASTELO_BRANCO.png) na interface. As telas e textos das outras imagens pertencem a outros fluxos e não são especificações do Maximus AI.
 
 | Papel | Cor inicial | Uso |
 | --- | --- | --- |

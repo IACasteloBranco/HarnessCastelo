@@ -1,10 +1,12 @@
-# Skill de uso do navegador
+# Proposta legada: uso do navegador no Maximus
+
+> Proposta do protótipo Maximus. Está fora do escopo atual da Governança e não está prevista no projeto final.
 
 ## Problema
 
 O HarnessCastelo deve permitir que o Maximus interaja com uma aba que o colaborador escolheu na extensão. O chat já envia ferramentas estritas ao Responses API, mas o gateway só executa uma busca interna específica e não mantém um ciclo genérico de chamadas de ferramenta. A extensão ainda tem apenas metadados Manifest V3. Este documento define o contrato do modelo e as fronteiras de integração. Não implementa o backend nem a extensão.
 
-O desenho parte do fluxo atual em [`backend/chat.py`](../backend/chat.py), [`gateway/chat.py`](../gateway/chat.py) e [`gateway/forwarder.py`](../gateway/forwarder.py). O cookie interno é `HttpOnly`, `Secure` e `SameSite=Lax`. A extensão não pode lê-lo. O projeto retém conteúdo bruto de runs por 90 dias, então qualquer texto de página enviado ao modelo precisa seguir essa retenção.
+O desenho parte do fluxo do protótipo em [`maximus/backend/chat.py`](../maximus/backend/chat.py), [`maximus/gateway/chat.py`](../maximus/gateway/chat.py) e [`maximus/gateway/forwarder.py`](../maximus/gateway/forwarder.py). O cookie interno é `HttpOnly`, `Secure` e `SameSite=Lax`. A extensão não pode lê-lo. O protótipo retém conteúdo bruto de runs por 90 dias, então qualquer texto de página enviado ao modelo precisa seguir essa retenção.
 
 ## Uso pelo modelo
 

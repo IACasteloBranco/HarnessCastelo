@@ -1,4 +1,6 @@
-# Maximus AI
+# Glossário legado do Maximus AI
+
+> Os termos abaixo descrevem o protótipo Maximus, em desuso e fora do escopo previsto do projeto final.
 
 ## Linguagem
 
